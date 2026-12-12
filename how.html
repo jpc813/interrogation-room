@@ -1,0 +1,411 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How it works · Interrogation Room</title>
+<meta name="description" content="How the Interrogation Room works: the computer vision techniques it uses, how it scores on a labeled test set, and where it fails.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;700&family=Special+Elite&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --bg:#0a0a0b; --panel:#141416; --panel2:#1b1b1e; --line:#2a2a2f;
+    --ink:#e9e6df; --dim:#8d8a84; --amber:#e8b04a; --red:#ef4b4b; --green:#5fd08f;
+    --mono:'IBM Plex Mono', ui-monospace, Menlo, Consolas, monospace;
+    --type:'Special Elite', 'Courier New', monospace;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--mono)}
+  body{line-height:1.6;font-size:15px}
+  a{color:var(--amber)}
+  header{display:flex;align-items:center;gap:16px;padding:14px 24px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+  header h1{font-family:var(--type);font-weight:400;font-size:26px;margin:0;letter-spacing:.04em}
+  header nav{margin-left:auto;display:flex;gap:14px;font-size:13px}
+  main{max-width:980px;margin:0 auto;padding:24px}
+  section{margin:0 0 40px}
+  h2{font-family:var(--type);font-weight:400;font-size:26px;margin:0 0 10px}
+  h3{font-size:12px;letter-spacing:.2em;text-transform:uppercase;color:var(--amber);font-weight:500;margin:18px 0 6px}
+  p{margin:0 0 12px;max-width:72ch}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:16px 18px}
+  .warn{border-left:3px solid var(--red);padding:10px 14px;background:rgba(239,75,75,.07)}
+  table{width:100%;border-collapse:collapse;font-size:13px;margin:10px 0}
+  th{text-align:left;font-weight:500;color:var(--dim);font-size:11px;letter-spacing:.12em;text-transform:uppercase;padding:8px 6px;border-bottom:1px solid var(--line)}
+  td{padding:8px 6px;border-bottom:1px solid var(--line);vertical-align:top;font-variant-numeric:tabular-nums}
+  td code,p code{background:var(--panel2);padding:1px 5px;border-radius:3px;font-size:12px}
+  .grp{display:inline-block;width:22px;height:22px;border-radius:3px;text-align:center;font-weight:700;font-size:12px;line-height:22px;background:var(--panel2);border:1px solid var(--line)}
+  .big{font-size:44px;font-weight:700;line-height:1;color:var(--amber)}
+  .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;margin:12px 0}
+  .stats .card div:last-child{color:var(--dim);font-size:12px}
+  .conf td,.conf th{text-align:center}
+  .conf td.hit{background:rgba(95,208,143,.14);color:var(--green);font-weight:700}
+  .conf td.miss{color:var(--red)}
+  .fails{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px}
+  .fails img{width:100%;border-radius:4px;display:block;background:#000;aspect-ratio:4/3;object-fit:cover}
+  .pipe{display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:12px}
+  .pipe span{border:1px solid var(--line);border-radius:4px;padding:6px 10px;background:var(--panel2)}
+  .pipe b{color:var(--dim);font-weight:400}
+  .btn{background:var(--panel2);color:var(--ink);border:1px solid var(--line);border-radius:4px;padding:9px 13px;font-size:13px;font-family:var(--mono);cursor:pointer}
+  .btn:hover:not(:disabled){border-color:var(--amber)}
+  .btn:disabled{opacity:.4;cursor:not-allowed}
+  .btn.primary{background:var(--amber);color:#1a1405;border-color:var(--amber);font-weight:700}
+  .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:10px 0}
+  select{background:var(--panel2);color:var(--ink);border:1px solid var(--line);border-radius:4px;padding:8px;font-family:var(--mono)}
+  .cam{position:relative;max-width:480px;background:#000;border-radius:6px;overflow:hidden;aspect-ratio:4/3}
+  .cam video{width:100%;height:100%;object-fit:cover;transform:scaleX(-1);display:block}
+  .cam .prompt{position:absolute;left:0;right:0;bottom:0;padding:12px 14px;background:linear-gradient(transparent,rgba(0,0,0,.85));font-size:15px}
+  .cam .count{position:absolute;top:10px;right:14px;font-size:40px;font-weight:700;color:var(--amber)}
+  .thumbs{display:grid;grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:8px;margin-top:10px}
+  .thumb{position:relative;font-size:10px;line-height:1.3}
+  .thumb img{width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:3px;display:block;border:2px solid var(--line)}
+  .thumb.ok img{border-color:rgba(95,208,143,.6)} .thumb.bad img{border-color:var(--red)}
+  .thumb .x{position:absolute;top:2px;right:2px;background:rgba(0,0,0,.7);border:0;color:var(--ink);border-radius:3px;cursor:pointer;font-size:11px}
+  .fine{font-size:12px;color:var(--dim)}
+  #runStatus{min-height:18px}
+</style>
+</head>
+<body>
+<header>
+  <h1>How it works</h1>
+  <nav><a href="./">← Back to the Interrogation Room</a><a href="#evaluation">Evaluation</a><a href="#test">Test it yourself</a></nav>
+</header>
+<main>
+
+<section>
+  <h2>What this is, and who it's for</h2>
+  <p>The Interrogation Room is a teaching tool for an instructor or student who needs to show a room of people what "AI lie detection" actually measures. It watches a live webcam, tracks the face, and turns classic "tells" (blinking, looking away, pressing the lips, fidgeting, pausing before answering) into a 0–100 suspicion meter. Then the class finds out the meter can't tell a lie from a nervous truth.</p>
+  <p class="warn"><b>This is not a lie detector.</b> Reviews of more than a hundred deception studies found these cues are weakly tied to lying or not at all, and people judging lies score about 54%, barely better than a coin flip (DePaulo et al., 2003; Bond &amp; DePaulo, 2006). What the app <i>can</i> do is measure the cues themselves, and this page shows how well it does that.</p>
+</section>
+
+<section>
+  <h2>The computer vision techniques</h2>
+  <p>Every frame goes through the same pipeline, entirely inside your browser. No image or video is uploaded anywhere.</p>
+  <div class="pipe"><span>Webcam frame</span><b>→</b><span>Face Landmarker: 478 points + 52 expression scores</span><b>→</b><span>Per-frame states: blink, looking away, lip press, head motion</span><b>→</b><span>Frame-by-frame rates vs. this person's baseline</span><b>→</b><span>Suspicion meter</span></div>
+  <div class="pipe" style="margin-top:6px"><span>Same frame, 320×240</span><b>→</b><span>OpenCV.js grayscale</span><b>→</b><span>Mean / std. dev. of the face region (lighting check)</span><b>·</b><span>Gaussian blur → Canny edges (Forensic view)</span></div>
+  <table>
+    <thead><tr><th>Group</th><th>Technique</th><th>Course lab</th><th>What it does in the app</th><th>File</th></tr></thead>
+    <tbody>
+      <tr><td><span class="grp">C</span></td><td>Face detection and facial landmarks (deep learning)</td><td>Lab 14</td><td>MediaPipe Face Landmarker, a pretrained neural network compiled to WebAssembly, finds the face and returns 478 3-D landmarks, 52 expression scores (eyeBlink, eyeLookOut, mouthPress…) and a head-pose matrix. Every tell is computed from these.</td><td><code>index.html</code> → <code>processFrame()</code></td></tr>
+      <tr><td><span class="grp">B</span></td><td>Reading and processing video frame by frame</td><td>Lab 04</td><td>A render loop reads each new webcam frame. A blink only counts when the eyes close and reopen within 30–600 ms (hysteresis across frames). Gaze is a 4-second rolling fraction; fidgeting is landmark speed between frames, in face-widths per second.</td><td><code>index.html</code> → <code>loop()</code>, <code>processFrame()</code></td></tr>
+      <tr><td><span class="grp">A</span></td><td>Filtering: blur and edge detection</td><td>Lab 08</td><td>OpenCV.js converts the frame to grayscale, applies a 5×5 Gaussian blur, then Canny edge detection with adjustable thresholds, drawn over the video as the "Forensic view."</td><td><code>cv-worker.js</code></td></tr>
+      <tr><td><span class="grp">A</span></td><td>Pixel statistics on a masked region</td><td>Labs 01–03</td><td>OpenCV.js measures the mean and spread of gray levels inside the face's bounding box twice a second and warns "Low light" when the face is too dark to track reliably. This page uses the same measurement to explain failures.</td><td><code>cv-worker.js</code>, <code>index.html</code> → <code>cvTick()</code></td></tr>
+    </tbody>
+  </table>
+  <p class="fine">OpenCV.js runs in a Web Worker so its 10 MB download never freezes the page. Case files (baseline, per-question scores, a mugshot) are stored in the browser's IndexedDB, and a service worker caches the app so it reopens offline.</p>
+</section>
+
+<section id="evaluation">
+  <h2>How well it measures the cues</h2>
+  <p>The meter is only as good as its per-frame readings. The test asks the core question: <b>given one photo, does the app correctly say "looking at the camera," "eyes closed" or "looking away"?</b> Each photo was taken on cue, so the right answer is known. The photos are scored with exactly the rules the live app uses: eyes closed when the averaged <code>eyeBlink</code> score is above 0.5; looking away when the head turns more than 15° from the calibrated straight-ahead pose, the eyes turn sideways (<code>eyeLookIn/Out</code> above 0.5), or they look up or down more than 0.35 beyond the calibration photo.</p>
+  <div id="published"><p class="fine">Loading the published results…</p></div>
+</section>
+
+<section id="test">
+  <h2>Test it yourself</h2>
+  <p>Build your own labeled test set with your webcam (or upload photos), then score the app on it. Everything stays in this browser (IndexedDB); nothing is uploaded.</p>
+  <div class="card">
+    <h3>1 · Collect photos</h3>
+    <div class="row">
+      <button class="btn primary" id="btnGuided">Guided capture (1 calibration + 24 photos)</button>
+      <button class="btn" id="btnStopCam" disabled>Stop camera</button>
+      <span class="fine">or upload</span>
+      <select id="upLabel"><option value="camera">looking at camera</option><option value="closed">eyes closed</option><option value="away">looking away</option><option value="calibration">calibration (straight ahead)</option></select>
+      <input type="file" id="upFiles" accept="image/*" multiple>
+    </div>
+    <div class="cam" id="camBox" hidden><video id="cam" playsinline muted></video><div class="count" id="count"></div><div class="prompt" id="prompt"></div></div>
+    <div class="fine" id="setInfo"></div>
+    <div class="thumbs" id="thumbs"></div>
+  </div>
+  <div class="card" style="margin-top:14px">
+    <h3>2 · Score the app</h3>
+    <div class="row">
+      <button class="btn primary" id="btnRun" disabled>Run the evaluation</button>
+      <button class="btn" id="btnZip" disabled>Download test set + results (.zip)</button>
+      <button class="btn" id="btnClear">Delete my test set</button>
+    </div>
+    <div class="fine" id="runStatus"></div>
+    <div id="myResults"></div>
+  </div>
+</section>
+
+<section>
+  <h2>Credits</h2>
+  <p class="fine">Face model: MediaPipe Face Landmarker (Google, Apache 2.0) · OpenCV.js 4.10 (Apache 2.0) · Research: DePaulo, B. M., et al. (2003), "Cues to deception," <i>Psychological Bulletin</i> 129(1), 74–118; Bond, C. F., &amp; DePaulo, B. M. (2006), "Accuracy of deception judgments," <i>Personality and Social Psychology Review</i> 10(3), 214–234. Test photos are of the app's author, used with his consent. Source code: <a href="https://github.com/jpc813/interrogation-room">github.com/jpc813/interrogation-room</a>.</p>
+</section>
+</main>
+
+<script type="module">
+import { FaceLandmarker, FilesetResolver } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs";
+const $ = s => document.querySelector(s);
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+const LABELS = { camera:'looking at camera', closed:'eyes closed', away:'looking away' };
+const CLASSES = ['camera', 'closed', 'away'];
+const WASM_ROOT = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm";
+const MODEL_URL = "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task";
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;' }[c]));
+
+// ---------- the app's own per-frame rules (same thresholds as index.html) ----------
+function features(res) {
+  if (!res.faceLandmarks || !res.faceLandmarks.length || !res.faceBlendshapes || !res.faceBlendshapes.length) return null;
+  const bs = {}; for (const c of res.faceBlendshapes[0].categories) bs[c.categoryName] = c.score;
+  let yaw = 0, pitch = 0;
+  const mtx = res.facialTransformationMatrixes && res.facialTransformationMatrixes[0];
+  if (mtx && mtx.data) {
+    const m = mtx.data, r = (row, col) => m[col * 4 + row];
+    const sx = Math.hypot(r(0,0), r(1,0), r(2,0)) || 1, sy = Math.hypot(r(0,1), r(1,1), r(2,1)) || 1, sz = Math.hypot(r(0,2), r(1,2), r(2,2)) || 1;
+    yaw = Math.asin(clamp(-r(2,0) / sx, -1, 1)) * 180 / Math.PI;
+    pitch = Math.atan2(r(2,1) / sy, r(2,2) / sz) * 180 / Math.PI;
+  }
+  const lm = res.faceLandmarks[0];
+  let x0 = 1, y0 = 1, x1 = 0, y1 = 0;
+  for (const p of lm) { x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); y0 = Math.min(y0, p.y); y1 = Math.max(y1, p.y); }
+  return {
+    blink: (bs.eyeBlinkLeft + bs.eyeBlinkRight) / 2,
+    eyeH: Math.max((bs.eyeLookOutLeft + bs.eyeLookInRight) / 2, (bs.eyeLookInLeft + bs.eyeLookOutRight) / 2),
+    eyeV: Math.max((bs.eyeLookUpLeft + bs.eyeLookUpRight) / 2, (bs.eyeLookDownLeft + bs.eyeLookDownRight) / 2),
+    yaw, pitch, box: { x0:clamp(x0,0,1), y0:clamp(y0,0,1), x1:clamp(x1,0,1), y1:clamp(y1,0,1) },
+  };
+}
+function classify(f, center) {
+  if (!f) return 'noface';
+  if (f.blink > 0.5) return 'closed';
+  const headDev = Math.hypot(f.yaw - center.yaw, f.pitch - center.pitch);
+  if (headDev > 15 || f.eyeH > 0.5 || (f.eyeV - center.eyeV) > 0.35) return 'away';
+  return 'camera';
+}
+
+// ---------- OpenCV.js lighting check (same worker as the app) ----------
+let worker = null, workerReady = null;
+function cvWorker() {
+  if (workerReady) return workerReady;
+  workerReady = new Promise((res, rej) => {
+    worker = new Worker('cv-worker.js');
+    const t = setTimeout(() => rej(new Error('OpenCV.js took too long to load')), 60000);
+    worker.onmessage = ({ data }) => {
+      if (data.type === 'ready') { clearTimeout(t); res(worker); }
+      else if (data.type === 'error') { clearTimeout(t); rej(new Error(data.message)); }
+    };
+  });
+  return workerReady;
+}
+const pc = document.createElement('canvas'); pc.width = 320; pc.height = 240;
+const pctx = pc.getContext('2d', { willReadFrequently:true });
+async function lighting(img, box) {
+  const w = await cvWorker();
+  pctx.drawImage(img, 0, 0, 320, 240);
+  const data = pctx.getImageData(0, 0, 320, 240);
+  const roi = box ? { x:clamp(Math.round(box.x0*320),0,318), y:clamp(Math.round(box.y0*240),0,238) } : null;
+  if (roi) { roi.w = clamp(Math.round((box.x1-box.x0)*320), 2, 320-roi.x); roi.h = clamp(Math.round((box.y1-box.y0)*240), 2, 240-roi.y); }
+  return new Promise(res => {
+    const h = ({ data:d }) => { if (d.type === 'result') { w.removeEventListener('message', h); res(d.light); } };
+    w.addEventListener('message', h);
+    w.postMessage({ type:'frame', width:320, height:240, buffer:data.data.buffer, wantLight:true, roi, edges:false }, [data.data.buffer]);
+  });
+}
+
+// ---------- results rendering (shared by published + your own) ----------
+function confusion(items) {
+  const cols = [...CLASSES, 'noface'];
+  const m = {}; for (const a of CLASSES) { m[a] = {}; for (const p of cols) m[a][p] = 0; }
+  for (const it of items) m[it.label][it.pred]++;
+  return { cols, m };
+}
+function renderResults(r, el, imgBase) {
+  const { cols, m } = confusion(r.items);
+  const right = r.items.filter(i => i.pred === i.label).length;
+  const per = CLASSES.map(c => { const n = r.items.filter(i => i.label === c); return `${n.filter(i => i.pred === c).length}/${n.length}`; });
+  let html = `<div class="stats">
+    <div class="card"><div class="big">${Math.round(100*right/r.items.length)}%</div><div>accuracy · ${right} of ${r.items.length} photos right</div></div>
+    ${CLASSES.map((c,i) => `<div class="card"><div class="big" style="font-size:30px">${per[i]}</div><div>${LABELS[c]} recognized</div></div>`).join('')}
+  </div>
+  <table class="conf"><thead><tr><th>Actual ↓ / App said →</th>${cols.map(c => `<th>${c === 'noface' ? 'no face found' : LABELS[c]}</th>`).join('')}</tr></thead><tbody>
+  ${CLASSES.map(a => `<tr><th style="text-align:left">${LABELS[a]}</th>${cols.map(p => `<td class="${p === a ? 'hit' : m[a][p] ? 'miss' : ''}">${m[a][p]}</td>`).join('')}</tr>`).join('')}
+  </tbody></table>`;
+  if (r.date) html += `<p class="fine">${esc(r.note || '')} Test run ${esc(r.date)}. ${r.items.length} photos plus 1 calibration photo, 640×480 webcam frames.</p>`;
+  const fails = (r.failures && r.failures.length) ? r.failures : r.items.filter(i => i.pred !== i.label).slice(0, 2).map(i => ({ ...i, why:'' }));
+  if (fails.length) {
+    html += `<h3>Where it gets it wrong</h3><div class="fails">` + fails.map(f => `<div class="card">
+      <img src="${imgBase ? imgBase + f.file : (f.url || '')}" alt="Test photo labeled ${esc(LABELS[f.label])}">
+      <p style="margin-top:10px"><b>Actually:</b> ${esc(LABELS[f.label])} · <b>App said:</b> ${esc(f.pred === 'noface' ? 'no face found' : LABELS[f.pred])}</p>
+      <p class="fine">blink ${fmt(f.blink)} · head turn ${fmt(f.headDev,0)}° · eyes sideways ${fmt(f.eyeH)} · eyes up/down ${fmt(f.eyeVd)} · face brightness ${fmt(f.light,0)}/255</p>
+      ${f.why ? `<p>${esc(f.why)}</p>` : ''}</div>`).join('') + `</div>`;
+  } else html += `<p>No mistakes on this set.</p>`;
+  el.innerHTML = html;
+}
+const fmt = (v, d = 2) => v == null || isNaN(v) ? '–' : (+v).toFixed(d);
+
+fetch('eval/results.json', { cache:'no-store' }).then(r => r.ok ? r.json() : Promise.reject()).then(r => renderResults(r, $('#published'), 'eval/'))
+  .catch(() => $('#published').innerHTML = '<p class="fine">The published test results have not been added yet. Use "Test it yourself" below to run the same test on your own photos.</p>');
+
+// ---------- local test set in IndexedDB ----------
+const DB = {
+  db:null,
+  open() { return new Promise((res, rej) => { const r = indexedDB.open('interrogation-eval', 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('photos', { keyPath:'id', autoIncrement:true });
+    r.onsuccess = () => { this.db = r.result; res(); }; r.onerror = () => rej(r.error); }); },
+  run(mode, fn) { return new Promise((res, rej) => { const tx = this.db.transaction('photos', mode); const q = fn(tx.objectStore('photos')); tx.oncomplete = () => res(q.result); tx.onerror = () => rej(tx.error); }); },
+  add(p) { return this.run('readwrite', s => s.add(p)); },
+  all() { return this.run('readonly', s => s.getAll()); },
+  del(id) { return this.run('readwrite', s => s.delete(id)); },
+  clear() { return this.run('readwrite', s => s.clear()); },
+};
+let lastRun = null;
+async function refresh() {
+  const all = await DB.all();
+  const n = c => all.filter(p => p.label === c).length;
+  $('#setInfo').textContent = all.length ? `${all.length} photos: ${n('calibration')} calibration · ${n('camera')} looking at camera · ${n('closed')} eyes closed · ${n('away')} looking away` : 'No photos yet.';
+  $('#btnRun').disabled = !(n('calibration') && all.length > 1);
+  const th = $('#thumbs'); th.innerHTML = '';
+  for (const p of all) {
+    const res = lastRun && lastRun.byId[p.id];
+    const d = document.createElement('div');
+    d.className = 'thumb' + (res ? (res.pred === res.label ? ' ok' : ' bad') : '');
+    d.innerHTML = `<img src="${URL.createObjectURL(p.blob)}" alt=""><button class="x" title="Delete">✕</button>${esc(p.label === 'calibration' ? 'calibration' : LABELS[p.label])}${res ? ' → ' + esc(res.pred === 'noface' ? 'no face' : LABELS[res.pred]) : ''}<br><span class="fine">${esc(p.prompt || '')}</span>`;
+    d.querySelector('.x').onclick = async () => { await DB.del(p.id); refresh(); };
+    th.appendChild(d);
+  }
+}
+
+// ---------- guided capture ----------
+const PROMPTS = [
+  ['calibration', 'Calibration: sit normally and look straight into the camera lens'],
+  ['camera', 'Look straight at the camera'],
+  ['closed', 'Close your eyes and keep them closed until the click'],
+  ['away', 'Turn your head to look at the left edge of your screen'],
+  ['camera', 'Look at the camera and smile'],
+  ['away', 'Look down at your keyboard'],
+  ['closed', 'Close your eyes, head tilted down a little'],
+  ['camera', 'Lean back a little and look at the camera'],
+  ['away', 'Turn your head to the right, toward a window or wall'],
+  ['closed', 'Close your eyes and turn your head slightly to one side'],
+  ['camera', 'Look at the camera with your head tilted slightly'],
+  ['away', 'Keep your head still and move only your eyes to the far left'],
+  ['closed', 'Close your eyes gently, as if sleepy'],
+  ['camera', 'Look at the camera, mouth open as if talking'],
+  ['away', 'Look up at the ceiling'],
+  ['closed', 'Squeeze your eyes shut'],
+  ['camera', 'Lean in close and look at the camera'],
+  ['away', 'Look over your shoulder'],
+  ['closed', 'Close your eyes and smile'],
+  ['camera', 'Turn a light off or move so your face is dimmer, then look at the camera'],
+  ['away', 'Dim light: look away to the side'],
+  ['closed', 'Dim light: close your eyes'],
+  ['camera', 'Look at the camera with your hand near your chin'],
+  ['away', 'Keep your head still and move only your eyes up and to the right'],
+  ['closed', 'Close your eyes with your head tilted back slightly'],
+];
+let stream = null, stopFlag = false;
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+function beep() { try { const a = new AudioContext(), o = a.createOscillator(), g = a.createGain(); o.frequency.value = 880; g.gain.value = .08; o.connect(g); g.connect(a.destination); o.start(); o.stop(a.currentTime + .12); } catch (e) {} }
+$('#btnGuided').onclick = async () => {
+  try { stream = await navigator.mediaDevices.getUserMedia({ video:{ width:{ ideal:640 }, height:{ ideal:480 }, facingMode:'user' }, audio:false }); }
+  catch (e) { $('#setInfo').textContent = 'Camera unavailable: ' + e.message; return; }
+  const v = $('#cam'); v.srcObject = stream; await v.play();
+  $('#camBox').hidden = false; $('#btnGuided').disabled = true; $('#btnStopCam').disabled = false; stopFlag = false;
+  const cap = document.createElement('canvas'); cap.width = 640; cap.height = 480; const cctx = cap.getContext('2d');
+  for (let i = 0; i < PROMPTS.length && !stopFlag; i++) {
+    const [label, text] = PROMPTS[i];
+    $('#prompt').textContent = `${i === 0 ? 'Calibration' : i + ' of ' + (PROMPTS.length - 1)} · ${text}`;
+    for (let s = 4; s > 0 && !stopFlag; s--) { $('#count').textContent = s; await sleep(1000); }
+    if (stopFlag) break;
+    $('#count').textContent = '●';
+    const vw = v.videoWidth, vh = v.videoHeight; let sw = vw, sh = vh;
+    if (vw / vh > 4/3) sw = vh * 4/3; else sh = vw * 3/4;
+    cctx.drawImage(v, (vw - sw) / 2, (vh - sh) / 2, sw, sh, 0, 0, 640, 480);
+    const blob = await new Promise(r => cap.toBlob(r, 'image/jpeg', 0.88));
+    await DB.add({ label, prompt:text, blob, source:'webcam', createdAt:Date.now() });
+    beep(); await refresh(); await sleep(600);
+  }
+  stopCam();
+  $('#prompt').textContent = '';
+};
+function stopCam() { stopFlag = true; if (stream) stream.getTracks().forEach(t => t.stop()); stream = null; $('#camBox').hidden = true; $('#btnGuided').disabled = false; $('#btnStopCam').disabled = true; $('#count').textContent = ''; }
+$('#btnStopCam').onclick = stopCam;
+$('#upFiles').onchange = async e => {
+  for (const f of e.target.files) await DB.add({ label:$('#upLabel').value, prompt:f.name, blob:f, source:'upload', createdAt:Date.now() });
+  e.target.value = ''; refresh();
+};
+$('#btnClear').onclick = async () => { await DB.clear(); lastRun = null; $('#myResults').innerHTML = ''; $('#btnZip').disabled = true; refresh(); };
+
+// ---------- evaluation ----------
+let landmarker = null;
+async function getLandmarker() {
+  if (landmarker) return landmarker;
+  const fileset = await FilesetResolver.forVisionTasks(WASM_ROOT);
+  const opts = delegate => ({ baseOptions:{ modelAssetPath:MODEL_URL, delegate }, runningMode:'IMAGE', numFaces:1, outputFaceBlendshapes:true, outputFacialTransformationMatrixes:true });
+  try { landmarker = await FaceLandmarker.createFromOptions(fileset, opts('GPU')); }
+  catch (e) { landmarker = await FaceLandmarker.createFromOptions(fileset, opts('CPU')); }
+  return landmarker;
+}
+async function toImage(blob) { const img = new Image(); img.src = URL.createObjectURL(blob); await img.decode(); return img; }
+$('#btnRun').onclick = async () => {
+  $('#btnRun').disabled = true;
+  const status = $('#runStatus');
+  try {
+    status.textContent = 'Loading the face model and OpenCV.js…';
+    const lmk = await getLandmarker(); await cvWorker();
+    const all = await DB.all();
+    const cal = all.filter(p => p.label === 'calibration').pop();
+    const calF = features(lmk.detect(await toImage(cal.blob)));
+    if (!calF) throw new Error('No face found in the calibration photo. Retake it facing the camera.');
+    const center = { yaw:calF.yaw, pitch:calF.pitch, eyeV:calF.eyeV };
+    const items = [], byId = {};
+    const tests = all.filter(p => p.label !== 'calibration');
+    for (let i = 0; i < tests.length; i++) {
+      const p = tests[i];
+      status.textContent = `Scoring photo ${i + 1} of ${tests.length}…`;
+      const img = await toImage(p.blob);
+      const t0 = performance.now();
+      const f = features(lmk.detect(img));
+      const ms = performance.now() - t0;
+      const light = await lighting(img, f && f.box);
+      const it = { id:p.id, file:`images/${String(i + 1).padStart(2, '0')}_${p.label}.jpg`, label:p.label, prompt:p.prompt, pred:classify(f, center),
+        blink:f && f.blink, eyeH:f && f.eyeH, eyeVd:f && (f.eyeV - center.eyeV), headDev:f && Math.hypot(f.yaw - center.yaw, f.pitch - center.pitch),
+        light:light && light.mean, ms, url:URL.createObjectURL(p.blob) };
+      items.push(it); byId[p.id] = it;
+    }
+    lastRun = { date:new Date().toISOString().slice(0, 10), center, items, byId, calibration:cal };
+    renderResults(lastRun, $('#myResults'));
+    status.textContent = `Done. Average model time ${(items.reduce((a, b) => a + b.ms, 0) / items.length).toFixed(0)} ms per photo.`;
+    $('#btnZip').disabled = false; refresh();
+  } catch (e) { status.textContent = 'Evaluation failed: ' + (e.message || e); }
+  $('#btnRun').disabled = false;
+};
+
+// ---------- zip export (stored, no compression) ----------
+const CRC = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+const crc32 = b => { let c = 0xFFFFFFFF; for (let i = 0; i < b.length; i++) c = CRC[(c ^ b[i]) & 255] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; };
+function zip(files) {
+  const enc = new TextEncoder(), parts = [], central = []; let off = 0;
+  for (const f of files) {
+    const name = enc.encode(f.name), data = f.data, crc = crc32(data);
+    const h = new DataView(new ArrayBuffer(30));
+    h.setUint32(0, 0x04034b50, true); h.setUint16(4, 20, true); h.setUint32(14, crc, true); h.setUint32(18, data.length, true); h.setUint32(22, data.length, true); h.setUint16(26, name.length, true);
+    parts.push(h.buffer, name, data);
+    const c = new DataView(new ArrayBuffer(46));
+    c.setUint32(0, 0x02014b50, true); c.setUint16(4, 20, true); c.setUint16(6, 20, true); c.setUint32(16, crc, true); c.setUint32(20, data.length, true); c.setUint32(24, data.length, true); c.setUint16(28, name.length, true); c.setUint32(42, off, true);
+    central.push(c.buffer, name);
+    off += 30 + name.length + data.length;
+  }
+  const size = central.reduce((a, b) => a + b.byteLength, 0);
+  const e = new DataView(new ArrayBuffer(22));
+  e.setUint32(0, 0x06054b50, true); e.setUint16(8, files.length, true); e.setUint16(10, files.length, true); e.setUint32(12, size, true); e.setUint32(16, off, true);
+  return new Blob([...parts, ...central, e.buffer], { type:'application/zip' });
+}
+$('#btnZip').onclick = async () => {
+  if (!lastRun) return;
+  const all = await DB.all(), byId = Object.fromEntries(all.map(p => [p.id, p]));
+  const bytes = async b => new Uint8Array(await b.arrayBuffer());
+  const files = [{ name:'images/00_calibration.jpg', data:await bytes(lastRun.calibration.blob) }];
+  for (const it of lastRun.items) files.push({ name:it.file, data:await bytes(byId[it.id].blob) });
+  const clean = lastRun.items.map(({ url, id, ...rest }) => rest);
+  const csv = 'file,label,prompt\n' + clean.map(i => `${i.file},${i.label},"${(i.prompt || '').replace(/"/g, '""')}"`).join('\n');
+  files.push({ name:'labels.csv', data:new TextEncoder().encode(csv) });
+  files.push({ name:'results.json', data:new TextEncoder().encode(JSON.stringify({ date:lastRun.date, center:lastRun.center, items:clean }, null, 2)) });
+  const a = document.createElement('a'); a.href = URL.createObjectURL(zip(files)); a.download = `interrogation-room-testset-${lastRun.date}.zip`; a.click();
+};
+
+DB.open().then(refresh).catch(e => $('#setInfo').textContent = 'IndexedDB unavailable: ' + e.message);
+</script>
+</body>
+</html>

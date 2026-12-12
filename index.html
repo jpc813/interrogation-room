@@ -1,0 +1,1176 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Interrogation Room</title>
+<meta name="description" content="A browser-only computer vision demo: face tracking (MediaPipe/WebAssembly), OpenCV.js and IndexedDB, built to show why 'lie detection' from facial cues doesn't work.">
+<link rel="preconnect" href="https://fonts.googleapis.com/">
+<link rel="preconnect" href="https://fonts.gstatic.com/" crossorigin="">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;700&amp;family=Special+Elite&amp;display=swap" rel="stylesheet">
+<style>
+:root { --bg: #0a0a0b; --panel: #141416; --panel2: #1b1b1e; --line: #2a2a2f; --ink: #e9e6df; --dim: #8d8a84; --amber: #e8b04a; --red: #ef4b4b; --green: #5fd08f; --mono: 'IBM Plex Mono', ui-monospace, Menlo, Consolas, monospace; --type: 'Special Elite', 'Courier New', monospace; }
+
+* { box-sizing: border-box; }
+
+html, body { margin: 0px; height: 100%; background: var(--bg); color: var(--ink); font-family: var(--mono); }
+
+body { background: radial-gradient(ellipse 60% 45% at 50% -5%, rgba(232,176,74,.16), transparent 70%),
+      radial-gradient(ellipse 120% 80% at 50% 120%, rgba(0,0,0,.9), transparent 60%),
+      var(--bg); display: flex; flex-direction: column; min-height: 100vh; }
+
+button { font-family: var(--mono); cursor: pointer; }
+
+header { display: flex; align-items: center; gap: 20px; padding: 14px 24px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+
+.brand { display: flex; flex-direction: column; line-height: 1.05; }
+
+.brand h1 { font-family: var(--type); font-weight: 400; font-size: 28px; margin: 0px; letter-spacing: 0.04em; }
+
+.brand small { color: var(--dim); font-size: 11px; letter-spacing: 0.2em; text-transform: uppercase; }
+
+.steps { display: flex; gap: 6px; margin-left: auto; }
+
+.step { padding: 7px 14px; border: 1px solid var(--line); border-radius: 3px; font-size: 12px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--dim); }
+
+.step b { color: var(--ink); margin-right: 6px; }
+
+.step.on { border-color: var(--amber); color: var(--amber); box-shadow: 0 0 0 1px var(--amber) inset; }
+
+.step.done { color: var(--ink); }
+
+.stack { display: flex; gap: 6px; }
+
+.chipStat { font-size: 11px; letter-spacing: 0.08em; padding: 5px 8px; border: 1px solid var(--line); border-radius: 3px; color: var(--dim); }
+
+.chipStat.ok { color: var(--green); border-color: rgba(95, 208, 143, 0.4); }
+
+main { flex: 1 1 0%; display: grid; grid-template-columns: minmax(0px, 1.65fr) minmax(320px, 1fr); gap: 18px; padding: 18px 24px 10px; }
+
+.stage { position: relative; background: rgb(0, 0, 0); border: 1px solid var(--line); border-radius: 6px; overflow: hidden; aspect-ratio: 4 / 3; max-height: calc(-270px + 100vh); margin: 0px auto; align-self: start; width: 100%; }
+
+.stage video, .stage canvas { position: absolute; inset: 0px; width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); }
+
+.stage video { filter: grayscale(0.35) contrast(1.08) brightness(0.95); transition: filter 0.3s; }
+
+.stage.forensic video { filter: grayscale(1) brightness(0.35); }
+
+#edgeCanvas { mix-blend-mode: screen; filter: sepia(1) saturate(5) hue-rotate(-12deg) brightness(1.1); opacity: 0; transition: opacity 0.3s; }
+
+.stage.forensic #edgeCanvas { opacity: 1; }
+
+.stage::after { content: ""; position: absolute; inset: 0px; pointer-events: none; background: radial-gradient(75% 70% at 50% 40%, transparent 55%, rgba(0, 0, 0, 0.65)); }
+
+.hud { position: absolute; z-index: 2; font-size: 12px; letter-spacing: 0.15em; text-transform: uppercase; }
+
+.rec { top: 14px; left: 16px; display: flex; align-items: center; gap: 8px; }
+
+.rec i { width: 9px; height: 9px; border-radius: 50%; background: var(--red); animation: 1.4s ease 0s infinite normal none running pulse; }
+
+@keyframes pulse { 
+  50% { opacity: 0.25; }
+}
+
+.clock { top: 14px; right: 16px; color: var(--dim); text-align: right; line-height: 1.6; }
+
+.perf { font-size: 10px; letter-spacing: 0.08em; color: var(--dim); }
+
+.tags { top: 40px; left: 16px; display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+
+.tag { padding: 3px 8px; border: 1px solid; border-radius: 2px; opacity: 0; transition: opacity 0.15s; }
+
+.tag.show { opacity: 1; }
+
+.tag.blink { color: var(--amber); }
+
+.tag.away { color: var(--red); }
+
+.tag.noface { color: var(--red); }
+
+.tag.listen { color: var(--green); }
+
+.tag.dark { color: var(--amber); }
+
+.caption { left: 0px; right: 0px; bottom: 0px; padding: 18px 22px; background: linear-gradient(transparent, rgba(0, 0, 0, 0.85)); text-transform: none; letter-spacing: 0px; font-size: 18px; min-height: 40px; }
+
+.caption .k { display: block; font-size: 11px; letter-spacing: 0.2em; text-transform: uppercase; color: var(--amber); margin-bottom: 4px; }
+
+.caption .q { font-family: var(--type); font-size: 24px; }
+
+.baseRing { position: absolute; z-index: 3; right: 18px; bottom: 18px; width: 78px; height: 78px; display: none; }
+
+.baseRing.show { display: block; }
+
+.baseRing text { font-family: var(--mono); fill: var(--ink); }
+
+aside { display: flex; flex-direction: column; gap: 14px; min-width: 0px; }
+
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 16px 18px; }
+
+.card h2 { margin: 0px 0px 10px; font-size: 11px; letter-spacing: 0.25em; text-transform: uppercase; color: var(--dim); font-weight: 500; }
+
+.meter { text-align: center; }
+
+.meter svg { width: 100%; max-width: 340px; display: block; margin: 0px auto; }
+
+.meterNum { font-size: 56px; font-weight: 700; line-height: 1; margin-top: -18px; font-variant-numeric: tabular-nums; }
+
+.meterWord { font-family: var(--type); font-size: 22px; letter-spacing: 0.12em; margin-top: 6px; }
+
+.tell { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; padding: 9px 0px; border-top: 1px solid var(--line); }
+
+.tell:first-of-type { border-top: 0px; }
+
+.tell .n { font-size: 13px; }
+
+.tell .v { font-size: 12px; color: var(--dim); text-align: right; font-variant-numeric: tabular-nums; }
+
+.bar { grid-column: 1 / -1; height: 7px; background: var(--panel2); border-radius: 4px; overflow: hidden; margin-top: 4px; }
+
+.bar i { display: block; height: 100%; width: 0px; background: var(--green); border-radius: 4px; transition: width 0.2s linear, background 0.3s; }
+
+.tell.off { opacity: 0.35; }
+
+.forensicCtl { display: none; gap: 10px; align-items: center; font-size: 12px; color: var(--dim); flex-wrap: wrap; }
+
+.forensicCtl.show { display: flex; }
+
+.forensicCtl input[type="range"] { accent-color: var(--amber); width: 110px; }
+
+footer { padding: 6px 24px 16px; display: flex; flex-direction: column; gap: 10px; }
+
+.timeline { width: 100%; height: 64px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; display: block; }
+
+.controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+
+.btn { background: var(--panel2); color: var(--ink); border: 1px solid var(--line); border-radius: 4px; padding: 10px 14px; font-size: 13px; }
+
+.btn:hover:not(:disabled) { border-color: var(--amber); }
+
+.btn:disabled { opacity: 0.35; cursor: not-allowed; }
+
+.btn.primary { background: var(--amber); color: rgb(26, 20, 5); border-color: var(--amber); font-weight: 700; }
+
+.btn.on { border-color: var(--amber); color: var(--amber); }
+
+.btn kbd { font-family: var(--mono); font-size: 11px; opacity: 0.7; margin-left: 6px; border: 1px solid; border-radius: 3px; padding: 0px 4px; }
+
+.btn.small { padding: 6px 10px; font-size: 12px; }
+
+.qwrap { flex: 1 1 0%; min-width: 260px; display: flex; gap: 8px; }
+
+input[type="text"] { flex: 1 1 0%; background: var(--panel); border: 1px solid var(--line); border-radius: 4px; color: var(--ink); padding: 10px 12px; font-family: var(--mono); font-size: 13px; }
+
+input[type="text"]:focus { outline: none; border-color: var(--amber); }
+
+select { background: var(--panel2); color: var(--ink); border: 1px solid var(--line); border-radius: 4px; padding: 9px; font-family: var(--mono); }
+
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+
+.chip { background: transparent; border: 1px dashed var(--line); color: var(--dim); border-radius: 20px; padding: 4px 10px; font-size: 12px; }
+
+.chip:hover { color: var(--ink); border-color: var(--amber); }
+
+.fine { font-size: 11px; color: var(--dim); letter-spacing: 0.04em; }
+
+.overlay { position: fixed; inset: 0px; z-index: 20; background: rgba(5, 5, 6, 0.92); display: flex; align-items: flex-start; justify-content: center; padding: 32px 24px; overflow: auto; }
+
+.overlay.hidden { display: none; }
+
+.dossier { max-width: 660px; margin: auto; background: rgb(239, 230, 210); color: rgb(35, 29, 18); padding: 36px 40px; border-radius: 3px; box-shadow: rgba(0, 0, 0, 0.6) 0px 30px 80px; position: relative; }
+
+.dossier::before { content: "CONFIDENTIAL"; position: absolute; top: 22px; right: 26px; font-family: var(--type); color: rgb(176, 48, 44); border: 2px solid rgb(176, 48, 44); padding: 2px 10px; transform: rotate(6deg); letter-spacing: 0.15em; font-size: 14px; }
+
+.dossier h1 { font-family: var(--type); font-weight: 400; font-size: 40px; margin: 0px 0px 4px; }
+
+.dossier .sub { letter-spacing: 0.2em; text-transform: uppercase; font-size: 11px; color: rgb(109, 98, 80); margin-bottom: 18px; }
+
+.dossier p { line-height: 1.55; font-size: 14px; }
+
+.dossier .warn { border-left: 3px solid rgb(176, 48, 44); padding: 8px 14px; background: rgba(176, 48, 44, 0.07); font-size: 13px; }
+
+.dossier label { display: flex; gap: 8px; align-items: center; font-size: 13px; margin: 14px 0px; }
+
+.dossier .go { background: rgb(35, 29, 18); color: rgb(239, 230, 210); border: 0px; padding: 14px 22px; font-size: 15px; letter-spacing: 0.1em; text-transform: uppercase; border-radius: 2px; }
+
+.dossier .go:disabled { opacity: 0.5; }
+
+.dossier .link { background: none; border: 0px; color: rgb(109, 98, 80); text-decoration: underline; font-size: 13px; margin-left: 14px; }
+
+.status { font-size: 12px; color: rgb(109, 98, 80); margin-top: 10px; min-height: 16px; }
+
+.sheet { max-width: 1040px; width: 100%; margin: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 28px 32px; }
+
+.sheet h1 { font-family: var(--type); font-weight: 400; font-size: 34px; margin: 0px; }
+
+.sheetHead { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-bottom: 14px; }
+
+.mug { width: 96px; height: 72px; object-fit: cover; border: 1px solid var(--line); border-radius: 3px; filter: grayscale(1) contrast(1.1); background: rgb(0, 0, 0); }
+
+.sheet table { width: 100%; border-collapse: collapse; margin: 16px 0px; font-size: 13px; }
+
+.sheet th { text-align: left; font-weight: 500; color: var(--dim); font-size: 11px; letter-spacing: 0.15em; text-transform: uppercase; padding: 8px 6px; border-bottom: 1px solid var(--line); }
+
+.sheet td { padding: 10px 6px; border-bottom: 1px solid var(--line); vertical-align: middle; font-variant-numeric: tabular-nums; }
+
+.pill { display: inline-block; padding: 3px 9px; border-radius: 3px; font-size: 12px; letter-spacing: 0.1em; font-weight: 700; }
+
+.pill.sus { background: rgba(239, 75, 75, 0.15); color: var(--red); }
+
+.pill.calm { background: rgba(95, 208, 143, 0.12); color: var(--green); }
+
+.tf button { background: transparent; border: 1px solid var(--line); color: var(--dim); padding: 4px 10px; border-radius: 3px; font-size: 12px; }
+
+.tf button.sel { color: var(--ink); border-color: var(--amber); background: rgba(232, 176, 74, 0.12); }
+
+.score { font-size: 15px; margin: 6px 0px 18px; }
+
+.score b { color: var(--amber); }
+
+.truth { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 18px; }
+
+.truth div { background: var(--panel2); border: 1px solid var(--line); border-radius: 6px; padding: 14px 16px; font-size: 13px; line-height: 1.55; }
+
+.truth h3 { margin: 0px 0px 6px; font-size: 11px; letter-spacing: 0.2em; text-transform: uppercase; color: var(--amber); font-weight: 500; }
+
+#verdictChart { width: 100%; height: 160px; display: block; background: var(--panel2); border-radius: 6px; }
+
+.saveRow { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+
+.saveRow input { max-width: 260px; }
+
+.cases { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px; margin-top: 14px; }
+
+.case { background: var(--panel2); border: 1px solid var(--line); border-radius: 6px; padding: 12px; display: flex; gap: 12px; align-items: center; }
+
+.case .mug { width: 72px; height: 54px; }
+
+.case .meta { flex: 1 1 0%; min-width: 0px; font-size: 12px; line-height: 1.5; }
+
+.case .meta b { display: block; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.case .acts { display: flex; flex-direction: column; gap: 4px; }
+
+.agg { font-size: 15px; margin-top: 6px; }
+
+.agg b { color: var(--amber); }
+
+@media (max-width: 900px) {
+  main { grid-template-columns: 1fr; }
+  .truth { grid-template-columns: 1fr; }
+}
+.howLink { font-size: 12px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--amber); border: 1px solid var(--amber); border-radius: 3px; padding: 6px 12px; text-decoration: none; }
+.dossier a.link { color: #6d6250; text-decoration: underline; font-size: 13px; }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="brand">
+    <h1>INTERROGATION ROOM</h1>
+    <small>Case file 2840 · a face-tracking "lie detector" (it isn't one)</small>
+  </div>
+  <div class="stack">
+    <span class="chipStat" id="sWasm" title="MediaPipe Face Landmarker, compiled to WebAssembly">WASM</span>
+    <span class="chipStat" id="sCv" title="OpenCV.js (WebAssembly build of OpenCV)">OPENCV.JS</span>
+    <span class="chipStat" id="sDb" title="Case files saved in IndexedDB">INDEXEDDB</span>
+    <span class="chipStat" id="sOff" title="Load once online (then reload) to cache for offline use">OFFLINE</span>
+  </div>
+  <a class="howLink" href="how.html" title="Techniques, test-set score and failure cases">How it works</a>
+  <div class="steps">
+    <div class="step" id="step1"><b>1</b>Baseline</div>
+    <div class="step" id="step2"><b>2</b>Interrogation</div>
+    <div class="step" id="step3"><b>3</b>Verdict</div>
+  </div>
+</header>
+
+<main>
+  <div class="stage" id="stage">
+    <video id="video" playsinline="" muted=""></video>
+    <canvas id="edgeCanvas" width="320" height="240"></canvas>
+    <canvas id="overlay"></canvas>
+    <div class="hud rec"><i></i><span id="recLabel">STANDBY</span></div>
+    <div class="hud clock"><span id="clock">00:00</span><br><span class="perf" id="perf"></span></div>
+    <div class="hud tags">
+      <span class="tag noface" id="tagNoFace">No face</span>
+      <span class="tag dark" id="tagDark">Low light</span>
+      <span class="tag blink" id="tagBlink">Blink</span>
+      <span class="tag away" id="tagAway">Looking away</span>
+      <span class="tag listen" id="tagListen">Listening…</span>
+    </div>
+    <div class="hud caption" id="caption"><span class="k">Standby</span><span class="q">Press B to learn the subject's baseline.</span></div>
+    <svg class="baseRing" id="baseRing" viewBox="0 0 80 80">
+      <circle cx="40" cy="40" r="34" fill="rgba(0,0,0,.6)" stroke="#2a2a2f" stroke-width="5"></circle>
+      <circle id="ringArc" cx="40" cy="40" r="34" fill="none" stroke="#e8b04a" stroke-width="5" stroke-dasharray="213.6" stroke-dashoffset="213.6" transform="rotate(-90 40 40)" stroke-linecap="round"></circle>
+      <text id="ringText" x="40" y="46" text-anchor="middle" font-size="18">30</text>
+    </svg>
+  </div>
+
+  <aside>
+    <div class="card meter">
+      <h2>Suspicion meter</h2>
+      <svg viewBox="0 0 200 118">
+        <defs>
+          <linearGradient id="g" x1="0" x2="1">
+            <stop offset="0" stop-color="#5fd08f"></stop><stop offset=".5" stop-color="#e8b04a"></stop><stop offset="1" stop-color="#ef4b4b"></stop>
+          </linearGradient>
+        </defs>
+        <path d="M20 100 A80 80 0 0 1 180 100" fill="none" stroke="#1b1b1e" stroke-width="16" stroke-linecap="round"></path>
+        <path d="M20 100 A80 80 0 0 1 180 100" fill="none" stroke="url(#g)" stroke-width="16" stroke-linecap="round" opacity=".9"></path>
+        <g id="ticks"></g>
+        <g id="needle" transform="rotate(-90 100 100)">
+          <line x1="100" y1="100" x2="100" y2="30" stroke="#e9e6df" stroke-width="3" stroke-linecap="round"></line>
+          <circle cx="100" cy="100" r="7" fill="#e9e6df"></circle>
+        </g>
+      </svg>
+      <div class="meterNum" id="meterNum">--</div>
+      <div class="meterWord" id="meterWord">UNCALIBRATED</div>
+    </div>
+
+    <div class="card" id="tells">
+      <h2>The tells (vs. this person's baseline)</h2>
+    </div>
+
+    <div class="card">
+      <h2>Forensic view · OpenCV.js</h2>
+      <div class="fine" id="cvNote" style="margin-bottom:8px">Grayscale → Gaussian blur → Canny edges, live on the webcam. Toggle with F.</div>
+      <div class="forensicCtl show">
+        <button class="btn small" id="btnForensic" disabled="">Forensic view<kbd>F</kbd></button>
+        <label>low <input type="range" id="cannyLo" min="10" max="200" value="50"></label>
+        <label>high <input type="range" id="cannyHi" min="30" max="300" value="120"></label>
+        <span id="cannyVal">50 / 120</span>
+      </div>
+    </div>
+  </aside>
+</main>
+
+<footer>
+  <canvas class="timeline" id="timeline"></canvas>
+  <div class="controls">
+    <button class="btn primary" id="btnBaseline" disabled="">1 · Start baseline<kbd>B</kbd></button>
+    <select id="baseDur" title="Baseline length">
+      <option value="20">20 s</option><option value="30" selected="">30 s</option><option value="45">45 s</option>
+    </select>
+    <div class="qwrap">
+      <input type="text" id="qInput" placeholder="Type the question (optional), then press Enter or Space after asking it…" autocomplete="off">
+      <button class="btn" id="btnNext" disabled="">2 · Question asked<kbd>Space</kbd></button>
+    </div>
+    <button class="btn" id="btnVerdict" disabled="">3 · Verdict<kbd>V</kbd></button>
+    <button class="btn" id="btnCases">Case files<kbd>C</kbd></button>
+    <button class="btn" id="btnMesh">Mesh<kbd>M</kbd></button>
+    <button class="btn" id="btnReset">Reset<kbd>R</kbd></button>
+  </div>
+  <div class="chips" id="chips"></div>
+  <div class="fine">Runs entirely in your browser. No video or audio leaves this computer; case files stay in this browser's IndexedDB. Entertainment and teaching demo only: facial cues can't detect lies.</div>
+</footer>
+
+<!-- Intro -->
+<div class="overlay" id="intro">
+  <div class="dossier">
+    <h1>Interrogation Room</h1>
+    <div class="sub">Browser-only computer vision · WebAssembly · OpenCV.js · IndexedDB</div>
+    <p>A pretrained face model (MediaPipe Face Landmarker, running as WebAssembly) tracks 478 points on your face and scores 52 expressions in real time. This app turns a handful of classic "tells" into a suspicion meter: <b>blink rate, gaze aversion, lip compression, fidgeting</b>, and (with the mic) <b>response delay</b>.</p>
+    <p><b>How to run it:</b> learn a calm baseline with easy questions → ask real questions, some answered with lies → the class guesses which were lies, then you reveal the truth and see how the meter did. Every session is saved as a case file so you can compare runs.</p>
+    <p class="warn"><b>Read this first:</b> this is not a lie detector, and nothing like it is. Research shows nervous behavior and lying are only weakly related, and people (and machines) who rely on these cues do barely better than chance. The point of the demo is to show what such a system measures and why it shouldn't be trusted.</p>
+    <label><input type="checkbox" id="useMic" checked=""> Use the microphone to time response delay (wear headphones on Zoom so the questioner's voice doesn't count)</label>
+    <button class="go" id="btnStart">Enter the room</button><button class="link" id="btnIntroCases">Open case files</button><a class="link" href="how.html" style="margin-left:14px">How it works</a>
+    <div class="status" id="status"></div>
+  </div>
+</div>
+
+<!-- Verdict / case view -->
+<div class="overlay hidden" id="verdict">
+  <div class="sheet">
+    <div class="sheetHead">
+      <img class="mug" id="vMug" alt="">
+      <div>
+        <h1 id="vTitle">Verdict</h1>
+        <div class="fine" id="vSub">Have the class guess first, then mark what was actually true.</div>
+      </div>
+      <button class="btn" id="btnCloseVerdict" style="margin-left:auto">Close<kbd>Esc</kbd></button>
+    </div>
+    <div class="saveRow" id="saveRow">
+      <input type="text" id="subjectName" placeholder="Subject name for the case file">
+      <button class="btn primary" id="btnSave">Save case file</button>
+      <span class="fine" id="saveMsg"></span>
+    </div>
+    <canvas id="verdictChart" style="margin-top:14px"></canvas>
+    <table>
+      <thead><tr><th>#</th><th>Question</th><th>Avg</th><th>Peak</th><th>Delay</th><th>Meter says</th><th>Actually</th><th></th></tr></thead>
+      <tbody id="verdictRows"></tbody>
+    </table>
+    <div class="score" id="score"></div>
+    <div class="truth">
+      <div>
+        <h3>What the meter measured</h3>
+        Changes from this person's calm baseline in blink rate, how often they looked away, lip pressing, head movement, and how long they paused before answering. That's <i>arousal and discomfort</i>, which can come from nerves, a hard question, being on camera in front of a class, or just thinking.
+      </div>
+      <div>
+        <h3>Why you shouldn't trust it</h3>
+        Large reviews of deception research (DePaulo et al., 2003; Bond &amp; DePaulo, 2006) found most of these cues are weakly tied to lying or not at all, and people detect lies at about 54%, barely above a coin flip. Systems built on them flag honest, anxious people and miss calm liars, which is why using them in hiring, policing or border control is a real concern.
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Case files -->
+<div class="overlay hidden" id="casesView">
+  <div class="sheet">
+    <div class="sheetHead">
+      <h1>Case files</h1>
+      <span class="fine">Stored locally in IndexedDB · survives refresh, not a permanent backup</span>
+      <button class="btn" id="btnExport" style="margin-left:auto">Export JSON</button>
+      <button class="btn" id="btnCloseCases">Close<kbd>Esc</kbd></button>
+    </div>
+    <div class="agg" id="agg"></div>
+    <div class="cases" id="caseList"></div>
+  </div>
+</div>
+
+<script type="module">
+import { FaceLandmarker, FilesetResolver, DrawingUtils } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs";
+
+const $ = s => document.querySelector(s);
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+const video = $('#video'), overlay = $('#overlay'), octx = overlay.getContext('2d');
+const edgeCanvas = $('#edgeCanvas');
+
+// ================= configuration =================
+const TELLS = {
+  blink:  { label:'Blink rate',      w:.20, floor:4,   twoSided:true, fmt:v=>`${v.toFixed(0)}/min` },
+  gaze:   { label:'Gaze aversion',   w:.25, floor:.08, fmt:v=>`${Math.round(v*100)}% away` },
+  lips:   { label:'Lip compression', w:.20, floor:.05, fmt:v=>v.toFixed(2) },
+  fidget: { label:'Fidgeting',       w:.20, floor:.04, fmt:v=>v.toFixed(2) },
+  delay:  { label:'Response delay',  w:.15, floor:.4,  fmt:v=>`${v.toFixed(1)} s` },
+};
+const FLAG_THRESHOLD = 40;   // segment score (0.6·avg + 0.4·peak) at or above this = "SHIFTY"
+const SUGGESTED = [
+  "Have you ever cheated on a test?",
+  "Did you finish the reading for this class?",
+  "Have you ever pretended to be sick to skip something?",
+  "What did you have for dinner last night?",
+  "Do you like pineapple on pizza?",
+  "Have you ever met a celebrity?",
+];
+const BASELINE_PROMPTS = "Easy questions: What's your name? · Where are you right now? · What color is the wall behind you?";
+
+// ================= state =================
+let landmarker, drawer, useMic = false, showMesh = true, forensic = false;
+let cv = null, audioCtx, analyser, audioBuf;
+const perf = { model:0, cv:0, fps:0, lastFrame:0 };
+const st = {};
+function resetState() {
+  Object.assign(st, {
+    phase:'idle',          // idle | baseline | interrogation | done
+    sessionStart:performance.now(),
+    trackStart:0,
+    blinkTimes:[], eyesClosed:false, closedAt:0,
+    gazeHist:[], lastAway:false,
+    lips:0, fidget:0, lastNose:null, lastYaw:0, lastPitch:0, lastT:0,
+    center:{ yaw:0, pitch:0, eyeV:0, init:false },
+    faceBox:null,
+    base:null, baseAcc:null, baseStart:0, baseDur:30000, mugshot:null,
+    vals:{ blink:0, gaze:0, lips:0, fidget:0, delay:0 },
+    comps:{ blink:0, gaze:0, lips:0, fidget:0, delay:0 },
+    susp:0, lastScore:0, timeline:[], lastTL:0,
+    segments:[], cur:null,
+    voice:{ floor:.005, waiting:false, askedAt:0, cand:0, lastC:0, lastAt:0, last:null, baseDelays:[] },
+    light:null, lastLight:0,
+    lastUI:0,
+  });
+}
+resetState();
+let openCase = null;   // the case object shown in the verdict sheet
+
+// ================= static UI =================
+for (const [k, t] of Object.entries(TELLS)) {
+  const row = document.createElement('div');
+  row.className = 'tell'; row.id = 'tell-' + k;
+  row.innerHTML = `<span class="n">${t.label}</span><span class="v" id="v-${k}">--</span><div class="bar"><i id="b-${k}"></i></div>`;
+  $('#tells').appendChild(row);
+}
+for (const q of SUGGESTED) {
+  const c = document.createElement('button');
+  c.className = 'chip'; c.textContent = q;
+  c.onclick = () => { $('#qInput').value = q; $('#qInput').focus(); };
+  $('#chips').appendChild(c);
+}
+{
+  let s = '';
+  for (let i = 0; i <= 10; i++) {
+    const a = Math.PI * (1 - i / 10), r2 = i % 5 ? 59 : 54;
+    s += `<line x1="${100 + Math.cos(a) * 64}" y1="${100 - Math.sin(a) * 64}" x2="${100 + Math.cos(a) * r2}" y2="${100 - Math.sin(a) * r2}" stroke="#55534f" stroke-width="${i % 5 ? 1 : 2}"/>`;
+  }
+  $('#ticks').innerHTML = s;
+}
+
+// ================= IndexedDB: case files =================
+const DB = {
+  db:null,
+  open() {
+    return new Promise((res, rej) => {
+      const r = indexedDB.open('interrogation-room', 1);
+      r.onupgradeneeded = () => {
+        const store = r.result.createObjectStore('cases', { keyPath:'id', autoIncrement:true });
+        store.createIndex('createdAt', 'createdAt');
+      };
+      r.onsuccess = () => { this.db = r.result; res(this.db); };
+      r.onerror = () => rej(r.error);
+    });
+  },
+  run(mode, fn) {
+    return new Promise((res, rej) => {
+      const tx = this.db.transaction('cases', mode);
+      const req = fn(tx.objectStore('cases'));
+      tx.oncomplete = () => res(req.result);
+      tx.onerror = () => rej(tx.error);
+    });
+  },
+  put(c)  { return this.run('readwrite', s => s.put(c)); },
+  all()   { return this.run('readonly',  s => s.index('createdAt').getAll()); },
+  del(id) { return this.run('readwrite', s => s.delete(id)); },
+};
+DB.open().then(() => $('#sDb').classList.add('ok')).catch(e => console.warn('IndexedDB unavailable', e));
+
+// ================= service worker (offline) =================
+if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
+  navigator.serviceWorker.register('sw.js').then(() => checkOffline()).catch(e => console.warn('SW failed', e));
+}
+async function checkOffline() {
+  if (!('caches' in window)) return;
+  const model = await caches.match(MODEL_URL);
+  const ok = !!(navigator.serviceWorker && navigator.serviceWorker.controller && model);
+  $('#sOff').classList.toggle('ok', ok);
+  $('#sOff').title = ok ? 'Cached: the app will reopen offline' : 'Load once online (then reload) to cache for offline use';
+}
+
+// ================= OpenCV.js (in a Web Worker) =================
+// OpenCV.js is ~10 MB with its WebAssembly inlined. Loading it on the page froze the tab,
+// so it lives in cv-worker.js; the page only sends small frames and draws the results.
+let cvWorker = null, cvBusy = false;
+const proc = document.createElement('canvas');
+proc.width = 320; proc.height = 240;
+const pctx = proc.getContext('2d', { willReadFrequently:true });
+edgeCanvas.width = 320; edgeCanvas.height = 240;
+const ectx = edgeCanvas.getContext('2d');
+
+function startOpenCv() {
+  if (cvWorker) return;
+  $('#cvNote').textContent = 'Loading OpenCV.js in a background worker…';
+  cvWorker = new Worker('cv-worker.js');
+  cvWorker.onmessage = ({ data }) => {
+    if (data.type === 'ready') {
+      cv = true;
+      $('#sCv').classList.add('ok');
+      $('#btnForensic').disabled = false;
+      $('#cvNote').textContent = 'Grayscale → Gaussian blur → Canny edges, live on the webcam. Toggle with F.';
+    } else if (data.type === 'error') {
+      $('#cvNote').textContent = 'OpenCV.js could not load: ' + data.message;
+    } else if (data.type === 'result') {
+      cvBusy = false;
+      if (data.error) console.warn('OpenCV step failed', data.error);
+      if (data.light) st.light = data.light;
+      if (data.edges && forensic) ectx.putImageData(new ImageData(new Uint8ClampedArray(data.edges), data.width, data.height), 0, 0);
+      perf.cv += 0.1 * (data.ms - perf.cv);
+    }
+  };
+  cvWorker.onerror = e => { $('#cvNote').textContent = 'OpenCV worker error: ' + (e.message || e); };
+}
+
+function cvTick(now) {
+  if (!cv || cvBusy || video.readyState < 2) return;
+  const needLight = now - st.lastLight > 500;
+  if (!forensic && !needLight) return;
+  if (needLight) st.lastLight = now;
+  // draw with the same center-crop the <video> uses (object-fit: cover)
+  const vw = video.videoWidth, vh = video.videoHeight, target = 4 / 3;
+  let sw = vw, sh = vh;
+  if (vw / vh > target) sw = vh * target; else sh = vw / target;
+  const sx = (vw - sw) / 2, sy = (vh - sh) / 2;
+  pctx.drawImage(video, sx, sy, sw, sh, 0, 0, 320, 240);
+  const img = pctx.getImageData(0, 0, 320, 240);
+
+  // lighting check on the face region (falls back to the whole frame)
+  let roi = null;
+  if (needLight && st.faceBox) {
+    const b = st.faceBox;
+    const x = clamp(Math.round(((b.x0 * vw) - sx) / sw * 320), 0, 318);
+    const y = clamp(Math.round(((b.y0 * vh) - sy) / sh * 240), 0, 238);
+    roi = { x, y,
+      w: clamp(Math.round((b.x1 - b.x0) * vw / sw * 320), 2, 320 - x),
+      h: clamp(Math.round((b.y1 - b.y0) * vh / sh * 240), 2, 240 - y) };
+  }
+  const lo = +$('#cannyLo').value, hi = Math.max(+$('#cannyHi').value, lo + 1);
+  cvBusy = true;
+  cvWorker.postMessage({ type:'frame', width:320, height:240, buffer:img.data.buffer,
+    wantLight:needLight, roi, edges:forensic, lo, hi }, [img.data.buffer]);
+}
+
+// ================= startup =================
+const WASM_ROOT = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm";
+const MODEL_URL = "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task";
+
+$('#btnStart').onclick = async () => {
+  const btn = $('#btnStart'), status = $('#status');
+  btn.disabled = true;
+  useMic = $('#useMic').checked;
+  try {
+    status.textContent = 'Asking for camera' + (useMic ? ' and microphone' : '') + '…';
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video: { width:{ ideal:1280 }, height:{ ideal:720 }, facingMode:'user' },
+      audio: useMic ? { echoCancellation:true, noiseSuppression:true, autoGainControl:false } : false,
+    });
+    video.srcObject = stream;
+    await video.play();
+    if (useMic && stream.getAudioTracks().length) {
+      audioCtx = new AudioContext();
+      const src = audioCtx.createMediaStreamSource(stream);
+      analyser = audioCtx.createAnalyser(); analyser.fftSize = 1024;
+      audioBuf = new Float32Array(analyser.fftSize);
+      src.connect(analyser);
+    } else useMic = false;
+    if (!useMic) $('#tell-delay').classList.add('off');
+
+    status.textContent = 'Loading the face model (WebAssembly runtime + ~4 MB model)…';
+    const t0 = performance.now();
+    const fileset = await FilesetResolver.forVisionTasks(WASM_ROOT);
+    const opts = delegate => ({
+      baseOptions:{ modelAssetPath:MODEL_URL, delegate },
+      runningMode:'VIDEO', numFaces:1,
+      outputFaceBlendshapes:true, outputFacialTransformationMatrixes:true,
+    });
+    try { landmarker = await FaceLandmarker.createFromOptions(fileset, opts('GPU')); }
+    catch (e) { console.warn('GPU delegate failed, using CPU', e); landmarker = await FaceLandmarker.createFromOptions(fileset, opts('CPU')); }
+    console.log(`Face Landmarker ready in ${(performance.now() - t0).toFixed(0)} ms`);
+    drawer = new DrawingUtils(octx);
+    $('#sWasm').classList.add('ok');
+    startOpenCv();
+
+    $('#intro').classList.add('hidden');
+    $('#btnBaseline').disabled = false;
+    $('#recLabel').textContent = 'LIVE';
+    st.sessionStart = performance.now();
+    setTimeout(checkOffline, 3000);
+    requestAnimationFrame(loop);
+  } catch (e) {
+    console.error(e);
+    status.textContent = 'Could not start: ' + (e.message || e) + '. Check camera permissions and that the page is on https or localhost.';
+    btn.disabled = false;
+  }
+};
+
+// ================= main loop =================
+let lastVideoTime = -1;
+function loop(now) {
+  requestAnimationFrame(loop);
+  if (video.readyState >= 2 && video.currentTime !== lastVideoTime) {
+    lastVideoTime = video.currentTime;
+    if (overlay.width !== video.videoWidth) { overlay.width = video.videoWidth; overlay.height = video.videoHeight; }
+    const t0 = performance.now();
+    const res = landmarker.detectForVideo(video, now);
+    perf.model += 0.1 * ((performance.now() - t0) - perf.model);
+    if (perf.lastFrame) perf.fps += 0.1 * (1000 / Math.max(now - perf.lastFrame, 1) - perf.fps);
+    perf.lastFrame = now;
+    processFrame(res, now);
+    draw(res);
+    cvTick(now);
+  }
+  if (useMic) voiceTick(now);
+  scoreTick(now);
+  if (now - st.lastUI > 66) { st.lastUI = now; renderUI(now); }
+}
+
+function processFrame(res, now) {
+  const has = res.faceLandmarks && res.faceLandmarks.length && res.faceBlendshapes && res.faceBlendshapes.length;
+  $('#tagNoFace').classList.toggle('show', !has);
+  if (!has) { st.lastNose = null; st.lastT = 0; st.faceBox = null; return; }
+  if (!st.trackStart) st.trackStart = now;
+
+  const lm = res.faceLandmarks[0];
+  const bs = {};
+  for (const c of res.faceBlendshapes[0].categories) bs[c.categoryName] = c.score;
+  const dt = st.lastT ? Math.min(now - st.lastT, 200) : 33;
+  st.lastT = now;
+
+  // face bounding box (normalized), used for the OpenCV lighting check
+  let x0 = 1, y0 = 1, x1 = 0, y1 = 0;
+  for (const p of lm) { if (p.x < x0) x0 = p.x; if (p.x > x1) x1 = p.x; if (p.y < y0) y0 = p.y; if (p.y > y1) y1 = p.y; }
+  st.faceBox = { x0:clamp(x0, 0, 1), y0:clamp(y0, 0, 1), x1:clamp(x1, 0, 1), y1:clamp(y1, 0, 1) };
+
+  // --- blinks: hysteresis on the averaged eyeBlink scores ---
+  const blink = (bs.eyeBlinkLeft + bs.eyeBlinkRight) / 2;
+  if (!st.eyesClosed && blink > 0.5) { st.eyesClosed = true; st.closedAt = now; }
+  else if (st.eyesClosed && blink < 0.3) {
+    st.eyesClosed = false;
+    const d = now - st.closedAt;
+    if (d > 30 && d < 600) { st.blinkTimes.push(now); flash('#tagBlink'); }
+  }
+  while (st.blinkTimes.length && now - st.blinkTimes[0] > 60000) st.blinkTimes.shift();
+  const winStart = Math.max(st.trackStart, st.baseStart || 0, now - 30000);
+  const win = now - winStart;
+  const recent = st.blinkTimes.filter(t => t >= winStart).length;
+  const blinkRate = win > 5000 ? recent * 60000 / win : (st.base ? st.base.blink.mean : 15);
+
+  // --- head pose from the facial transformation matrix (column-major 4x4) ---
+  let yaw = st.lastYaw, pitch = st.lastPitch;
+  const mtx = res.facialTransformationMatrixes && res.facialTransformationMatrixes[0];
+  if (mtx && mtx.data) {
+    const m = mtx.data, r = (row, col) => m[col * 4 + row];
+    const sx = Math.hypot(r(0,0), r(1,0), r(2,0)) || 1;
+    const sy = Math.hypot(r(0,1), r(1,1), r(2,1)) || 1;
+    const sz = Math.hypot(r(0,2), r(1,2), r(2,2)) || 1;
+    yaw   = Math.asin(clamp(-r(2,0) / sx, -1, 1)) * 180 / Math.PI;
+    pitch = Math.atan2(r(2,1) / sy, r(2,2) / sz) * 180 / Math.PI;
+  }
+  const eyeH = Math.max((bs.eyeLookOutLeft + bs.eyeLookInRight) / 2, (bs.eyeLookInLeft + bs.eyeLookOutRight) / 2);
+  const eyeV = Math.max((bs.eyeLookUpLeft + bs.eyeLookUpRight) / 2, (bs.eyeLookDownLeft + bs.eyeLookDownRight) / 2);
+
+  // "looking at the camera" center drifts slowly until a baseline freezes it
+  const c = st.center;
+  if (!c.init) { c.yaw = yaw; c.pitch = pitch; c.eyeV = eyeV; c.init = true; }
+  else if (!st.base) { c.yaw += .02 * (yaw - c.yaw); c.pitch += .02 * (pitch - c.pitch); c.eyeV += .02 * (eyeV - c.eyeV); }
+
+  // --- gaze aversion: head turned away or eyes pointed away ---
+  const headDev = Math.hypot(yaw - c.yaw, pitch - c.pitch);
+  let away = headDev > 15 || eyeH > 0.5 || (eyeV - c.eyeV) > 0.35;
+  if (st.eyesClosed) away = st.lastAway;        // blinks push eyeLookDown up; ignore them
+  st.lastAway = away;
+  st.gazeHist.push({ t:now, away });
+  while (st.gazeHist.length && now - st.gazeHist[0].t > 4000) st.gazeHist.shift();
+  const gazeFrac = st.gazeHist.filter(g => g.away).length / st.gazeHist.length;
+  $('#tagAway').classList.toggle('show', away);
+
+  // --- lip compression: press + roll blendshapes, smoothed ---
+  const lipsRaw = (bs.mouthPressLeft + bs.mouthPressRight) / 2 + 0.5 * (bs.mouthRollLower + bs.mouthRollUpper) / 2;
+  st.lips += (1 - Math.exp(-dt / 400)) * (lipsRaw - st.lips);
+
+  // --- fidgeting: head translation (face-widths/sec) + rotation speed ---
+  const nose = lm[1], fw = Math.hypot(lm[234].x - lm[454].x, lm[234].y - lm[454].y) || 0.2;
+  if (st.lastNose) {
+    const move = Math.hypot(nose.x - st.lastNose.x, nose.y - st.lastNose.y) / fw / (dt / 1000);
+    const turn = (Math.abs(yaw - st.lastYaw) + Math.abs(pitch - st.lastPitch)) / (dt / 1000) / 60;
+    st.fidget += (1 - Math.exp(-dt / 1000)) * (Math.min(move + turn, 3) - st.fidget);
+  }
+  st.lastNose = { x:nose.x, y:nose.y }; st.lastYaw = yaw; st.lastPitch = pitch;
+
+  st.vals.blink = blinkRate; st.vals.gaze = gazeFrac; st.vals.lips = st.lips; st.vals.fidget = st.fidget;
+
+  if (st.phase === 'baseline') {
+    const a = st.baseAcc;
+    a.gaze.push(gazeFrac); a.lips.push(st.lips); a.fidget.push(st.fidget);
+    a.yaw.push(yaw); a.pitch.push(pitch); a.eyeV.push(eyeV);
+  }
+}
+
+function draw(res) {
+  octx.clearRect(0, 0, overlay.width, overlay.height);
+  if (!res.faceLandmarks || !res.faceLandmarks.length) return;
+  const lm = res.faceLandmarks[0];
+  const hot = st.susp > 55 ? '#ef4b4b' : st.susp > 30 ? '#e8b04a' : '#5fd08f';
+  if (showMesh && !forensic) drawer.drawConnectors(lm, FaceLandmarker.FACE_LANDMARKS_TESSELATION, { color:'rgba(233,230,223,.10)', lineWidth:1 });
+  drawer.drawConnectors(lm, FaceLandmarker.FACE_LANDMARKS_FACE_OVAL, { color:hot, lineWidth:2 });
+  drawer.drawConnectors(lm, FaceLandmarker.FACE_LANDMARKS_LEFT_EYE, { color:hot, lineWidth:1.5 });
+  drawer.drawConnectors(lm, FaceLandmarker.FACE_LANDMARKS_RIGHT_EYE, { color:hot, lineWidth:1.5 });
+  drawer.drawConnectors(lm, FaceLandmarker.FACE_LANDMARKS_LIPS, { color:hot, lineWidth:1.5 });
+  if (FaceLandmarker.FACE_LANDMARKS_LEFT_IRIS) {
+    drawer.drawConnectors(lm, FaceLandmarker.FACE_LANDMARKS_LEFT_IRIS, { color:'#e9e6df', lineWidth:1.5 });
+    drawer.drawConnectors(lm, FaceLandmarker.FACE_LANDMARKS_RIGHT_IRIS, { color:'#e9e6df', lineWidth:1.5 });
+  }
+}
+
+// ================= microphone: time from "question asked" to voice onset =================
+function voiceTick(now) {
+  analyser.getFloatTimeDomainData(audioBuf);
+  let sum = 0; for (let i = 0; i < audioBuf.length; i++) sum += audioBuf[i] * audioBuf[i];
+  const rms = Math.sqrt(sum / audioBuf.length);
+  const v = st.voice;
+  const loud = rms > Math.max(0.015, v.floor * 3.5);
+  if (!loud) v.floor += 0.01 * (rms - v.floor);
+  if (!v.waiting) return;
+  const since = now - v.askedAt;
+  if (since > 12000) { v.waiting = false; $('#tagListen').classList.remove('show'); return; }
+  if (since > 250 && loud) {
+    if (!v.cand) v.cand = now;
+    else if (now - v.cand > 150) {
+      v.waiting = false; $('#tagListen').classList.remove('show');
+      onDelay((v.cand - v.askedAt) / 1000, now); v.cand = 0;
+    }
+  } else v.cand = 0;
+}
+function onDelay(d, now) {
+  const v = st.voice;
+  v.last = d; st.vals.delay = d;
+  if (st.phase === 'baseline') { v.baseDelays.push(d); return; }
+  if (!st.base) return;
+  const z = (d - st.base.delay.mean) / Math.max(st.base.delay.std, TELLS.delay.floor);
+  v.lastC = clamp((z - 0.5) / 2.5, 0, 1); v.lastAt = now;
+  if (st.cur) st.cur.delay = d;
+}
+
+// ================= scoring =================
+function comp(k, val) {
+  const b = st.base[k], t = TELLS[k];
+  let z = (val - b.mean) / Math.max(b.std, t.floor);
+  z = t.twoSided ? Math.abs(z) : Math.max(0, z);
+  return clamp((z - 0.5) / 2.5, 0, 1);   // half an SD of wiggle is free; 3 SD maxes the tell
+}
+function scoreTick(now) {
+  if (!st.base || st.phase === 'done') return;
+  let num = 0, den = 0;
+  for (const k of ['blink', 'gaze', 'lips', 'fidget']) {
+    st.comps[k] = comp(k, st.vals[k]);
+    num += TELLS[k].w * st.comps[k]; den += TELLS[k].w;
+  }
+  if (useMic) {
+    st.comps.delay = st.voice.lastAt ? st.voice.lastC * Math.exp(-(now - st.voice.lastAt) / 6000) : 0;
+    num += TELLS.delay.w * st.comps.delay; den += TELLS.delay.w;
+  }
+  const raw = 100 * num / den;
+  const dt = st.lastScore ? Math.min(now - st.lastScore, 200) : 16;
+  st.lastScore = now;
+  st.susp += (1 - Math.exp(-dt / 700)) * (raw - st.susp);
+
+  if (now - st.lastTL > 100) { st.lastTL = now; st.timeline.push({ t:now, v:st.susp }); }
+  if (st.cur) { st.cur.sum += st.susp; st.cur.count++; st.cur.peak = Math.max(st.cur.peak, st.susp); }
+}
+
+// ================= phases =================
+function startBaseline() {
+  if (!landmarker || st.phase === 'baseline') return;
+  st.phase = 'baseline';
+  st.base = null; st.susp = 0; st.cur = null; st.timeline = []; st.segments = [];
+  st.baseDur = +$('#baseDur').value * 1000;
+  st.baseStart = performance.now();
+  st.baseAcc = { gaze:[], lips:[], fidget:[], yaw:[], pitch:[], eyeV:[] };
+  st.voice.baseDelays = []; st.voice.lastAt = 0;
+  st.center.init = false;
+  $('#baseRing').classList.add('show');
+  $('#btnNext').disabled = false;
+  $('#btnVerdict').disabled = true;
+  setCaption('Baseline · stay relaxed', BASELINE_PROMPTS);
+}
+function finishBaseline() {
+  const a = st.baseAcc;
+  const ms = arr => {
+    const n = arr.length || 1, mean = arr.reduce((s, x) => s + x, 0) / n;
+    return { mean, std:Math.sqrt(arr.reduce((s, x) => s + (x - mean) ** 2, 0) / n) };
+  };
+  const bpm = st.blinkTimes.filter(t => t >= st.baseStart).length * 60000 / st.baseDur;
+  const d = st.voice.baseDelays;
+  st.base = {
+    blink:{ mean:bpm, std:Math.max(4, bpm * .35) },
+    gaze:ms(a.gaze), lips:ms(a.lips), fidget:ms(a.fidget),
+    delay: d.length >= 2 ? ms(d) : d.length === 1 ? { mean:d[0], std:.6 } : { mean:1.2, std:.6 },
+  };
+  st.center.yaw = ms(a.yaw).mean; st.center.pitch = ms(a.pitch).mean; st.center.eyeV = ms(a.eyeV).mean;
+  st.phase = 'interrogation';
+  st.timeline = [];
+  st.sessionStart = performance.now();
+  captureMugshot();
+  $('#baseRing').classList.remove('show');
+  $('#btnVerdict').disabled = false;
+  setCaption('Baseline locked', `Calm blink rate ${bpm.toFixed(0)}/min. Ask a question, then press Space.`);
+}
+function captureMugshot() {
+  const c = document.createElement('canvas'); c.width = 240; c.height = 180;
+  const g = c.getContext('2d');
+  const vw = video.videoWidth, vh = video.videoHeight;
+  let sw = vw, sh = vh; if (vw / vh > 4 / 3) sw = vh * 4 / 3; else sh = vw * 3 / 4;
+  g.translate(240, 0); g.scale(-1, 1);
+  g.drawImage(video, (vw - sw) / 2, (vh - sh) / 2, sw, sh, 0, 0, 240, 180);
+  c.toBlob(b => { st.mugshot = b; }, 'image/jpeg', 0.8);
+}
+function questionAsked() {
+  if (st.phase !== 'baseline' && st.phase !== 'interrogation') return;
+  if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume();
+  const now = performance.now();
+  const label = $('#qInput').value.trim();
+  $('#qInput').value = '';
+  if (useMic) { st.voice.waiting = true; st.voice.askedAt = now; st.voice.cand = 0; $('#tagListen').classList.add('show'); }
+  if (st.phase === 'baseline') { if (label) setCaption('Baseline · stay relaxed', label); return; }
+  closeSegment(now);
+  const num = st.segments.length + 1;
+  st.cur = { num, label:label || `Question ${num}`, start:now, end:null, sum:0, count:0, peak:0, delay:null };
+  st.voice.lastAt = 0;
+  setCaption(`Q${num}`, st.cur.label);
+}
+function closeSegment(now) {
+  if (!st.cur) return;
+  const s = st.cur; st.cur = null;
+  st.segments.push({ num:s.num, label:s.label, start:s.start, end:now, avg:s.count ? s.sum / s.count : 0, peak:s.peak, delay:s.delay, truth:null });
+}
+function liveCase() {
+  const t0 = st.sessionStart;
+  const tl = [];
+  let last = -Infinity;
+  for (const p of st.timeline) if (p.t - last >= 250) { tl.push([Math.round(p.t - t0), +p.v.toFixed(1)]); last = p.t; }
+  return {
+    createdAt:Date.now(),
+    subject:'',
+    usedMic:useMic,
+    threshold:FLAG_THRESHOLD,
+    baseline:JSON.parse(JSON.stringify(st.base)),
+    segments:st.segments.map(s => ({ ...s, start:Math.round(s.start - t0), end:Math.round(s.end - t0) })),
+    timeline:tl,
+    perf:{ modelMs:+perf.model.toFixed(1), cvMs:+perf.cv.toFixed(1), fps:+perf.fps.toFixed(0) },
+    mugshot:st.mugshot,
+  };
+}
+function showVerdict() {
+  if (!st.base || st.phase === 'done') { if (st.phase === 'done') openVerdict(openCase); return; }
+  closeSegment(performance.now());
+  st.phase = 'done';
+  st.voice.waiting = false; $('#tagListen').classList.remove('show');
+  setCaption('Verdict', 'Which answers were lies?');
+  openVerdict(liveCase());
+}
+function resetAll() {
+  const keepMic = useMic;
+  resetState(); useMic = keepMic;
+  openCase = null;
+  $('#baseRing').classList.remove('show');
+  $('#btnNext').disabled = true; $('#btnVerdict').disabled = true;
+  closeOverlays();
+  setCaption('Standby', "Press B to learn the subject's baseline.");
+}
+
+// ================= verdict / case sheet =================
+const isSus = s => (0.6 * s.avg + 0.4 * s.peak) >= FLAG_THRESHOLD;
+function caseAccuracy(c) {
+  const marked = c.segments.filter(s => s.truth != null);
+  const right = marked.filter(s => (s.truth === 'lie') === isSus(s)).length;
+  return { marked:marked.length, right };
+}
+let mugURL = null;
+function openVerdict(c) {
+  openCase = c;
+  if (mugURL) URL.revokeObjectURL(mugURL);
+  mugURL = c.mugshot ? URL.createObjectURL(c.mugshot) : null;
+  $('#vMug').src = mugURL || '';
+  $('#vMug').style.visibility = mugURL ? 'visible' : 'hidden';
+  $('#vTitle').textContent = c.id ? `Case #${c.id}${c.subject ? ' · ' + c.subject : ''}` : 'Verdict';
+  $('#vSub').textContent = c.id
+    ? `Saved ${new Date(c.createdAt).toLocaleString()} · ${c.segments.length} questions · ${c.perf ? `${c.perf.fps} fps, model ${c.perf.modelMs} ms/frame` : ''}`
+    : 'Have the class guess first, then mark what was actually true.';
+  $('#subjectName').value = c.subject || '';
+  $('#btnSave').textContent = c.id ? 'Update case file' : 'Save case file';
+  $('#saveMsg').textContent = '';
+  renderVerdictBody();
+  $('#casesView').classList.add('hidden');
+  $('#verdict').classList.remove('hidden');
+}
+function renderVerdictBody() {
+  const c = openCase, tb = $('#verdictRows');
+  tb.innerHTML = '';
+  if (!c.segments.length) tb.innerHTML = `<tr><td colspan="8" style="color:var(--dim)">No questions recorded. Press Space after each question during the interrogation.</td></tr>`;
+  for (const s of c.segments) {
+    const sus = isSus(s);
+    const match = s.truth == null ? '' : ((s.truth === 'lie') === sus ? '✓ meter right' : '✗ meter wrong');
+    const tr = document.createElement('tr');
+    tr.innerHTML = `<td>${s.num}</td><td>${esc(s.label)}</td><td>${s.avg.toFixed(0)}</td><td>${s.peak.toFixed(0)}</td>
+      <td>${s.delay != null ? s.delay.toFixed(1) + ' s' : '—'}</td>
+      <td><span class="pill ${sus ? 'sus' : 'calm'}">${sus ? 'SHIFTY' : 'CALM'}</span></td>
+      <td class="tf"><button data-v="truth" class="${s.truth === 'truth' ? 'sel' : ''}">Truth</button> <button data-v="lie" class="${s.truth === 'lie' ? 'sel' : ''}">Lie</button></td>
+      <td style="color:${s.truth == null ? 'var(--dim)' : match.startsWith('✓') ? 'var(--green)' : 'var(--red)'}">${match}</td>`;
+    tr.querySelectorAll('.tf button').forEach(b => b.onclick = () => {
+      s.truth = b.dataset.v;
+      renderVerdictBody();
+      if (c.id) DB.put(c).catch(console.warn);    // keep saved cases in sync
+    });
+    tb.appendChild(tr);
+  }
+  const { marked, right } = caseAccuracy(c);
+  $('#score').innerHTML = marked
+    ? `The meter got <b>${right} of ${marked}</b> right (${Math.round(100 * right / marked)}%). A coin flip averages 50%.`
+    : 'Mark each answer as Truth or Lie to score the meter.';
+  const tl = c.timeline.map(([t, v]) => ({ t, v }));
+  const end = tl.length ? tl[tl.length - 1].t : 1;
+  drawTimeline($('#verdictChart'), tl, c.segments, 0, end, true);
+}
+$('#btnSave').onclick = async () => {
+  if (!openCase || !DB.db) { $('#saveMsg').textContent = 'IndexedDB not available in this browser.'; return; }
+  openCase.subject = $('#subjectName').value.trim();
+  try {
+    const id = await DB.put(openCase);
+    openCase.id = id;
+    $('#vTitle').textContent = `Case #${id}${openCase.subject ? ' · ' + openCase.subject : ''}`;
+    $('#btnSave').textContent = 'Update case file';
+    $('#saveMsg').textContent = 'Saved to IndexedDB ✓';
+  } catch (e) { $('#saveMsg').textContent = 'Save failed: ' + e.message; }
+};
+
+// ================= case files =================
+async function openCases() {
+  closeOverlays();
+  $('#casesView').classList.remove('hidden');
+  const list = $('#caseList');
+  if (!DB.db) { list.innerHTML = '<div class="fine">IndexedDB is not available in this browser.</div>'; return; }
+  const cases = (await DB.all()).reverse();
+  let tm = 0, tr = 0;
+  for (const c of cases) { const a = caseAccuracy(c); tm += a.marked; tr += a.right; }
+  $('#agg').innerHTML = cases.length
+    ? `${cases.length} case file${cases.length > 1 ? 's' : ''}. ` + (tm ? `Across every revealed answer, the meter was right <b>${tr} of ${tm}</b> times (${Math.round(100 * tr / tm)}%). A coin flip averages 50%.` : 'Mark answers as Truth or Lie to score the meter across cases.')
+    : 'No case files yet. Finish an interrogation and press "Save case file" on the verdict screen.';
+  list.innerHTML = '';
+  for (const c of cases) {
+    const a = caseAccuracy(c);
+    const el = document.createElement('div');
+    el.className = 'case';
+    const url = c.mugshot ? URL.createObjectURL(c.mugshot) : '';
+    el.innerHTML = `<img class="mug" src="${url}" alt="" style="visibility:${url ? 'visible' : 'hidden'}">
+      <div class="meta"><b>#${c.id} ${esc(c.subject || 'Unnamed subject')}</b>${new Date(c.createdAt).toLocaleDateString()} · ${c.segments.length} Qs<br>${a.marked ? `meter ${a.right}/${a.marked} right` : 'not revealed'}</div>
+      <div class="acts"><button class="btn small" data-a="open">Open</button><button class="btn small" data-a="del">Delete</button></div>`;
+    el.querySelector('[data-a=open]').onclick = () => openVerdict(c);
+    el.querySelector('[data-a=del]').onclick = async () => {
+      if (!el.dataset.confirm) { el.dataset.confirm = 1; el.querySelector('[data-a=del]').textContent = 'Sure?'; return; }
+      await DB.del(c.id); openCases();
+    };
+    list.appendChild(el);
+  }
+}
+$('#btnExport').onclick = async () => {
+  if (!DB.db) return;
+  const cases = await DB.all();
+  const toDataURL = b => new Promise(r => { if (!b) return r(null); const fr = new FileReader(); fr.onload = () => r(fr.result); fr.readAsDataURL(b); });
+  const out = [];
+  for (const c of cases) out.push({ ...c, mugshot:await toDataURL(c.mugshot) });
+  const blob = new Blob([JSON.stringify({ app:'interrogation-room', exportedAt:new Date().toISOString(), cases:out }, null, 2)], { type:'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = `case-files-${new Date().toISOString().slice(0, 10)}.json`;
+  a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+};
+
+// ================= rendering =================
+const esc = s => String(s).replace(/[&<>"]/g, ch => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;' }[ch]));
+function setCaption(k, q) { $('#caption').innerHTML = `<span class="k">${esc(k)}</span><span class="q">${esc(q)}</span>`; }
+function flash(sel) { const el = $(sel); el.classList.add('show'); clearTimeout(el._t); el._t = setTimeout(() => el.classList.remove('show'), 220); }
+const levelColor = c => c > .66 ? 'var(--red)' : c > .33 ? 'var(--amber)' : 'var(--green)';
+const word = v => v < 20 ? 'CALM' : v < 40 ? 'NERVOUS' : v < 60 ? 'SHIFTY' : 'SWEATING';
+
+function renderUI(now) {
+  const s = Math.floor((now - st.sessionStart) / 1000);
+  $('#clock').textContent = `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+  $('#perf').textContent = `${perf.fps.toFixed(0)} fps · model ${perf.model.toFixed(1)} ms` + (cv ? ` · cv ${perf.cv.toFixed(1)} ms` : '') + (st.light ? ` · light ${st.light.mean.toFixed(0)}` : '');
+  $('#tagDark').classList.toggle('show', !!st.light && (st.light.mean < 60 || st.light.sd < 18));
+
+  const p = st.phase;
+  $('#step1').className = 'step ' + (p === 'baseline' ? 'on' : st.base ? 'done' : '');
+  $('#step2').className = 'step ' + (p === 'interrogation' ? 'on' : p === 'done' ? 'done' : '');
+  $('#step3').className = 'step ' + (p === 'done' ? 'on' : '');
+
+  if (p === 'baseline') {
+    const el = now - st.baseStart, frac = clamp(el / st.baseDur, 0, 1);
+    $('#ringArc').setAttribute('stroke-dashoffset', (213.6 * (1 - frac)).toFixed(1));
+    $('#ringText').textContent = Math.max(0, Math.ceil((st.baseDur - el) / 1000));
+    if (el >= st.baseDur) finishBaseline();
+  }
+
+  const needle = $('#needle'), num = $('#meterNum'), w = $('#meterWord');
+  if (st.base) {
+    needle.setAttribute('transform', `rotate(${(-90 + 180 * st.susp / 100).toFixed(1)} 100 100)`);
+    num.textContent = Math.round(st.susp);
+    w.textContent = word(st.susp);
+    w.style.color = st.susp >= 60 ? 'var(--red)' : st.susp >= 40 ? 'var(--amber)' : st.susp >= 20 ? 'var(--ink)' : 'var(--green)';
+  } else {
+    needle.setAttribute('transform', 'rotate(-90 100 100)');
+    num.textContent = '--';
+    w.textContent = p === 'baseline' ? 'LEARNING…' : 'UNCALIBRATED';
+    w.style.color = 'var(--dim)';
+  }
+
+  for (const k of Object.keys(TELLS)) {
+    const t = TELLS[k];
+    if (k === 'delay' && !useMic) { $('#v-delay').textContent = 'mic off'; continue; }
+    const val = k === 'delay' ? st.voice.last : st.vals[k];
+    let txt = val == null ? '--' : t.fmt(val);
+    if (st.base && val != null) txt += `  ·  base ${t.fmt(st.base[k].mean)}`;
+    $('#v-' + k).textContent = txt;
+    const c = st.base ? st.comps[k] : 0;
+    const bar = $('#b-' + k);
+    bar.style.width = (c * 100).toFixed(0) + '%';
+    bar.style.background = levelColor(c);
+  }
+
+  const segs = st.cur ? [...st.segments, { ...st.cur, end:now }] : st.segments;
+  drawTimeline($('#timeline'), st.timeline, segs, now - 90000, now, false);
+}
+
+function drawTimeline(cvs, tl, segs, tStart, tEnd, full) {
+  const dpr = window.devicePixelRatio || 1;
+  const W = cvs.clientWidth, H = cvs.clientHeight;
+  if (!W || !H) return;
+  if (cvs.width !== Math.round(W * dpr)) { cvs.width = Math.round(W * dpr); cvs.height = Math.round(H * dpr); }
+  const g = cvs.getContext('2d');
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.clearRect(0, 0, W, H);
+  const span = Math.max(tEnd - tStart, 1);
+  const X = t => (t - tStart) / span * W, Y = v => H - 6 - (v / 100) * (H - 20);
+
+  g.strokeStyle = '#2a2a2f'; g.lineWidth = 1;
+  for (const v of [20, 40, 60]) { g.beginPath(); g.moveTo(0, Y(v)); g.lineTo(W, Y(v)); g.stroke(); }
+
+  g.font = '11px "IBM Plex Mono", monospace';
+  for (const s of segs) {
+    const x0 = X(s.start), x1 = X(s.end ?? tEnd);
+    if (x1 < 0) continue;
+    const sus = full && isSus(s);
+    g.fillStyle = full ? (sus ? 'rgba(239,75,75,.12)' : 'rgba(95,208,143,.06)') : 'rgba(232,176,74,.05)';
+    g.fillRect(x0, 0, x1 - x0, H);
+    g.strokeStyle = '#e8b04a'; g.beginPath(); g.moveTo(x0, 0); g.lineTo(x0, H); g.stroke();
+    g.fillStyle = '#e8b04a'; g.fillText('Q' + s.num + (full && s.truth ? (s.truth === 'lie' ? ' · lie' : ' · truth') : ''), x0 + 4, 12);
+  }
+
+  g.beginPath(); let started = false;
+  for (const p of tl) {
+    if (p.t < tStart) continue;
+    const x = X(p.t), y = Y(p.v);
+    if (!started) { g.moveTo(x, y); started = true; } else g.lineTo(x, y);
+  }
+  g.strokeStyle = '#ef4b4b'; g.lineWidth = 2; g.stroke();
+
+  if (!tl.length) {
+    g.fillStyle = '#8d8a84';
+    g.fillText(st.phase === 'baseline' && !full ? 'Learning baseline…' : 'Suspicion over time appears here after the baseline.', 10, H / 2 + 4);
+  }
+}
+
+// ================= controls =================
+function closeOverlays() { $('#verdict').classList.add('hidden'); $('#casesView').classList.add('hidden'); }
+function toggleForensic() {
+  if (!cv) return;
+  forensic = !forensic;
+  $('#stage').classList.toggle('forensic', forensic);
+  $('#btnForensic').classList.toggle('on', forensic);
+}
+function updateCannyLabel() { $('#cannyVal').textContent = `${$('#cannyLo').value} / ${$('#cannyHi').value}`; }
+$('#cannyLo').oninput = updateCannyLabel; $('#cannyHi').oninput = updateCannyLabel;
+$('#btnBaseline').onclick = startBaseline;
+$('#btnNext').onclick = questionAsked;
+$('#btnVerdict').onclick = showVerdict;
+$('#btnReset').onclick = resetAll;
+$('#btnMesh').onclick = () => { showMesh = !showMesh; };
+$('#btnForensic').onclick = toggleForensic;
+$('#btnCases').onclick = openCases;
+$('#btnIntroCases').onclick = () => { $('#intro').classList.add('hidden'); openCases(); };
+$('#btnCloseVerdict').onclick = closeOverlays;
+$('#btnCloseCases').onclick = () => { closeOverlays(); if (!landmarker) $('#intro').classList.remove('hidden'); };
+// drop focus after clicking a button so Space never "re-clicks" it
+document.addEventListener('click', e => { const b = e.target.closest('button'); if (b) b.blur(); });
+$('#qInput').addEventListener('keydown', e => {
+  if (e.key === 'Enter') { e.preventDefault(); questionAsked(); $('#qInput').blur(); }
+});
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape') { closeOverlays(); if (!landmarker) $('#intro').classList.remove('hidden'); return; }
+  if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
+  if (e.key === 'c' || e.key === 'C') { openCases(); return; }
+  if (!landmarker) return;
+  if (e.code === 'Space') { e.preventDefault(); questionAsked(); }
+  else if (e.key === 'b' || e.key === 'B') startBaseline();
+  else if (e.key === 'v' || e.key === 'V') showVerdict();
+  else if (e.key === 'm' || e.key === 'M') showMesh = !showMesh;
+  else if (e.key === 'f' || e.key === 'F') toggleForensic();
+  else if (e.key === 'r' || e.key === 'R') resetAll();
+});
+</script>
+</body>
+</html>

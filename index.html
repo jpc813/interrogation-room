@@ -616,10 +616,19 @@ $('#btnStart').onclick = async () => {
   useMic = $('#useMic').checked;
   try {
     status.textContent = 'Asking for camera' + (useMic ? ' and microphone' : '') + '…';
-    const stream = await navigator.mediaDevices.getUserMedia({
-      video: { width:{ ideal:1280 }, height:{ ideal:720 }, facingMode:'user' },
-      audio: useMic ? { echoCancellation:true, noiseSuppression:true, autoGainControl:false } : false,
-    });
+    status.scrollIntoView({ block:'center', behavior:'smooth' });   // on phones the status line is below the fold
+    const vidOpts = { width:{ ideal:1280 }, height:{ ideal:720 }, facingMode:'user' };
+    let stream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        video: vidOpts,
+        audio: useMic ? { echoCancellation:true, noiseSuppression:true, autoGainControl:false } : false,
+      });
+    } catch (err) {
+      // a blocked or missing microphone shouldn't stop the camera: retry with video only
+      if (!useMic) throw err;
+      stream = await navigator.mediaDevices.getUserMedia({ video: vidOpts, audio:false });
+    }
     video.srcObject = stream;
     await video.play();
     if (useMic && stream.getAudioTracks().length) {
@@ -654,7 +663,10 @@ $('#btnStart').onclick = async () => {
     requestAnimationFrame(loop);
   } catch (e) {
     console.error(e);
-    status.textContent = 'Could not start: ' + (e.message || e) + '. Check camera permissions and that the page is on https or localhost.';
+    status.textContent = (e && e.name === 'NotAllowedError')
+      ? 'The camera is blocked for this site. iPhone: open the page in Safari (not a QR-scanner preview), tap "aA" in the address bar, then Website Settings, Camera, Allow, and reload. Android: open it in Chrome, tap the icon left of the address, then Permissions, Camera, Allow, and reload.'
+      : 'Could not start: ' + (e.message || e) + '. Check camera permissions and that the page is on https or localhost.';
+    status.scrollIntoView({ block:'center', behavior:'smooth' });
     btn.disabled = false;
   }
 };

@@ -34,7 +34,7 @@ OpenCV.js runs in a Web Worker (`cv-worker.js`) so its 10 MB load never freezes 
 
 ## Evaluation
 
-`how.html` scores the app's per-frame readings on a labeled test set: each photo was taken on cue as *looking at the camera*, *eyes closed* or *looking away*, and is classified with exactly the thresholds the live app uses. The page shows accuracy, a confusion table and two failure cases with explanations. The test photos, their labels (`eval/labels.csv`) and the raw results (`eval/results.json`) are in `eval/`. Anyone can rebuild their own test set and rerun the evaluation from the same page; their photos stay in their browser's IndexedDB.
+`how.html` scores the app's per-frame readings on a labeled test set: each photo was taken on cue as *looking at the camera*, *eyes closed* or *looking away*, and is classified with exactly the thresholds the live app uses. The page shows accuracy, a confusion table and two failure cases with explanations. **Result: 16 of 24 photos read correctly (67%)**: looking at the camera 7/8, eyes closed 4/8, looking away 5/8. The labels (`eval/labels.csv`), every photo's scores and prediction (`eval/results.json`) and the two failure photos are in `eval/`; the other photos are kept private because they show the author's face. Anyone can rebuild their own test set and rerun the evaluation from the same page; their photos stay in their browser's IndexedDB.
 
 ## Files
 
